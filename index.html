@@ -536,7 +536,7 @@ function vInicio(){
   const cnt=e=>act.filter(s=>estadoEf(s)===e).length;const parcial=act.filter(s=>EN_CURSO.includes(estadoEf(s))&&(s.items||[]).some(tieneRes)).length;const nRet=can('validar')?retrasadas().length:0;
   const nBq=bloqueosTodos().filter(x=>sigueBloq(x.it)).length,nDes=bloqueosTodos().length-nBq;const K=[['Solicitados por revisar',cnt('Enviada'),'Enviada','var(--info)'],['Sin actividad definida',sinGP,'_sgp','var(--accent)'],['Validadas (por cargar)',cnt('Validada'),'Validada','var(--ok)'],['Cargadas sin reserva',cnt('Exportada'),'Exportada','var(--warn)'],['Con reserva'+(parcial?` (+${parcial} parcial)`:''),act.filter(conReserva).length,'_res','#5530a8'],...(can('validar')?[['Actividades retrasadas',nRet,'_ret','var(--bad)']]:[]),['Referenciales sin código',refsP,'_ref','var(--bad)'],['Códigos bloqueados SAP'+(nDes?` (+${nDes} por cargar)`:''),nBq,'_bloq','#7d1a10']];
   const byE=ESTADOS.map(e=>[e,L.filter(s=>estadoEf(s)===e).length]);const mx=Math.max(1,...byE.map(x=>x[1]));
-  const embs={};S.embarcaciones.forEach(e=>{if(estProy(e)!=='Cerrado'||act.some(s=>norm(s.header.proyecto)===norm(e.nombre)))embs[e.nombre]={n:0,abiertas:0,items:0,res:0,bq:0}});act.forEach(s=>{const k=s.header.proyecto||'(sin embarcación)';embs[k]=embs[k]||{n:0,abiertas:0,items:0,res:0,bq:0};const E=embs[k];E.n++;(s.items||[]).forEach(it=>{E.items++;if(tieneRes(it))E.res++;else if(isBloq(it)&&!it.recarga)E.bq++});if(!['Atendida','Reservada'].includes(estadoEf(s)))E.abiertas++});
+  const embs={};S.embarcaciones.forEach(e=>{if(estProy(e)!=='Cerrado'||act.some(s=>norm(s.header.proyecto)===norm(e.nombre)))embs[e.nombre]={n:0,abiertas:0,items:0,res:0,bq:0}});act.forEach(s=>{const k=s.header.proyecto||'(sin embarcación)';embs[k]=embs[k]||{n:0,abiertas:0,items:0,res:0,bq:0};const E=embs[k];E.n++;const fin=estadoEf(s)==='Reservada';(s.items||[]).forEach(it=>{E.items++;if(tieneRes(it)||(fin&&!isBloq(it)&&String(it.codigo||'').trim()))E.res++;else if(isBloq(it)&&!it.recarga)E.bq++});if(!['Atendida','Reservada'].includes(estadoEf(s)))E.abiertas++});
   const accion=act.filter(s=>{if(can('validar'))return ['Enviada','Validada','Exportada'].includes(s.estado);return ['Borrador','Observada'].includes(s.estado)}).sort((a,b)=>(b.fechaSolicitud||'').localeCompare(a.fechaSolicitud||'')).slice(0,8);
   return `${libBanner()}<div class="head"><h1>Tablero</h1>${perSel()}${botChip()}<div class="sp"></div>${can('reserva')?'<button class="btn" data-act="bsuIr" title="Buscar un material por reserva / posición para cambiarlo a BSU">♻ Cambio a BSU</button>':''}${can('validar')?'<button class="btn" data-act="importXL">⬆ Importar Excel recibido</button>':''}${can('crear')?'<button class="btn a" data-act="go" data-v="nueva">+ Nueva solicitud</button>':''}</div>
   <div class="kpis" id="tour-kpis">${K.map(([l,n,f,c])=>`<div class="kpi" style="--c:${c}" data-act="kpi" data-f="${f}"><b>${n}</b><span>${l}</span></div>`).join('')}</div>
@@ -1483,7 +1483,7 @@ function permSis(empId,emb,sis){if(!permEmb(empId,emb))return false;const l=sisP
 function accResumen(e){const a=e.accesos;if(!a||!a.restringido)return '<span class="muted">Todas las embarcaciones</span>';const l=(a.lista||[]).filter(x=>(x.sis||[]).length);if(!l.length)return '<span style="color:var(--bad)">Sin acceso (no puede solicitar)</span>';return l.map(x=>`<b>${esc(x.emb)}</b> <span class="muted">(${x.sis.includes('*')?'todos los sistemas':x.sis.map(esc).join(', ')})</span>`).join('<br>')}
 function empConAcceso(emb,sis){return S.empresas.filter(e=>accEmp(e.id)&&permSis(e.id,emb,sis)).map(e=>e.nombre)}
 function conReserva(s){const e=estadoEf(s);return e==='Reservada'||e==='Atendida'}
-function estadoEf(s){return EN_CURSO.includes(s.estado)&&completaRes(s)?'Reservada':s.estado}
+function estadoEf(s){if(s.estado==='Atendida')return 'Reservada';/* Atendida (estado antiguo) = ya reservada */return EN_CURSO.includes(s.estado)&&completaRes(s)?'Reservada':s.estado}
 const diasRetraso=()=>{const v=num((S.ajustes||{}).diasRetraso);return v>0?v:3};
 function diasEnCurso(s){return diasDesde(s.enviadaEn||s.fechaSolicitud)}
 function retrasada(s){const e=estadoEf(s);return EN_CURSO.includes(e)&&!cerrada(s)&&diasEnCurso(s)>diasRetraso()}
@@ -1495,7 +1495,7 @@ function retrasoCard(){if(!can('validar'))return '';const L=retrasadas();if(!L.l
 function periodoEmb(nombre){const e=embBy(nombre);return (e&&e.periodo)||''}
 
 /* ============ Lectura tolerante de columnas Reserva / Posición / Estado ============ */
-const BUILD='2026-11-30 10:55';
+const BUILD='2026-11-30 11:05';
 function colRes(r){for(const k in r){if(k.includes('reserva')&&!/fecha|estado|tipo|clase/.test(k)&&String(r[k]).trim()!=='')return String(cell(r[k])).trim()}return ''}
 function colPosRes(r){for(const k of ['posicion','posicionreserva','posreserva','posres','itemreserva','posicionres'])if(r[k]!==undefined&&String(r[k]).trim()!=='')return String(cell(r[k])).trim();
   for(const k in r){if((k.startsWith('posicion')||(k.includes('pos')&&k.includes('res')))&&String(r[k]).trim()!=='')return String(cell(r[k])).trim()}return ''}
