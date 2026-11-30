@@ -553,15 +553,37 @@ function vLista(){const f=S.filt;let L=visibles();
   if(f.estado==='_sgp')L=L.filter(s=>!['Anulada','Atendida'].includes(s.estado)&&(!s.header.grafo||!s.header.pos));else if(f.estado==='_res')L=L.filter(conReserva);else if(f.estado)L=L.filter(s=>estadoEf(s)===f.estado);
   if(f.emb)L=L.filter(s=>(s.header.proyecto||'(sin embarcación)')===f.emb);
   if(f.empresa)L=L.filter(s=>s.empresaId===f.empresa);
-  if(f.q){const q=norm(f.q);L=L.filter(s=>norm(JSON.stringify([s.header,(s.items||[]).map(i=>[i.codigo,i.desc,i.reserva,i.reserva+'/'+i.posicion])])).includes(q))}
+  const MB=f.q?buscarMateriales(f.q,L):[];
+  if(f.q){const q=norm(f.q),ids=new Set(MB.map(x=>x.s.id));L=L.filter(s=>ids.has(s.id)||norm(JSON.stringify([s.header,(s.items||[]).map(i=>[i.codigo,i.desc,i.reserva,i.reserva+'/'+i.posicion])])).includes(q))}
   L=[...L].sort((a,b)=>(b.fechaSolicitud||'').localeCompare(a.fechaSolicitud||''));
   const embs=[...new Set(visibles(false).map(s=>s.header.proyecto||'(sin embarcación)'))];
   return `<div class="head"><h1>Solicitudes</h1>${perSel()}<span class="muted">${L.length} resultado(s)</span><div class="sp"></div>${can('validar')?'<button class="btn" data-act="importXL">⬆ Importar Excel recibido</button>':''}${can('crear')?'<button class="btn a" data-act="go" data-v="nueva">+ Nueva</button>':''}</div>
-  <div class="card"><div class="grid g4"><div><label>Buscar (código, reserva, actividad…)</label><input data-b="filt.q" data-rr="1" value="${esc(f.q)}"></div>
+  <div class="card"><div class="grid g4"><div><label>Buscar material, código, reserva/pos., actividad…</label><input data-b="filt.q" data-rr="1" value="${esc(f.q)}" placeholder="Ej. codo 1&quot;  ·  31009537  ·  42449700/99"></div>
   <div><label>Estado</label><select data-b="filt.estado" data-rr="1"><option value="">Todos</option><option value="_sgp" ${f.estado==='_sgp'?'selected':''}>Sin actividad definida</option><option value="_res" ${f.estado==='_res'?'selected':''}>Con reserva (reservadas + atendidas)</option>${ESTADOS.map(e=>`<option value="${e}" ${f.estado===e?'selected':''}>${labEst(e)}</option>`).join('')}</select></div>
   <div><label>Embarcación</label><select data-b="filt.emb" data-rr="1"><option value="">Todas</option>${embs.map(e=>`<option ${f.emb===e?'selected':''}>${esc(e)}</option>`).join('')}</select></div>
   ${can('ver_todas')?`<div><label>Empresa</label><select data-b="filt.empresa" data-rr="1"><option value="">Todas</option>${S.empresas.map(e=>`<option value="${e.id}" ${f.empresa===e.id?'selected':''}>${esc(e.nombre)}</option>`).join('')}</select></div>`:''}</div></div>
-  <div class="card">${L.length?tablaSol(L):'<div class="empty">No hay solicitudes con estos filtros.</div>'}</div>`}
+  ${MB.length?tablaMatBusqueda(MB):''}
+  <div class="card">${f.q&&MB.length?'<h2>Solicitudes que lo contienen</h2>':''}${L.length?tablaSol(L):'<div class="empty">No hay solicitudes con estos filtros.</div>'}</div>`}
+
+/* Búsqueda por MATERIAL: devuelve cada material que coincide (no la solicitud completa) */
+function buscarMateriales(q,L){q=String(q||'').trim();if(q.length<2)return [];const rp=parseResPos(q);
+  const tok=norm(q.replace(/\*/g,' ')).split(/\s+/).filter(Boolean),out=[];
+  L.forEach(s=>{if(s.estado==='Anulada')return;(s.items||[]).forEach((it,i)=>{
+    let ok=false;
+    if(rp&&it.reserva){const r=sinCeros(it.reserva),pp=sinCeros(it.posicion);ok=r===rp.r&&(!rp.p||pp===rp.p)}
+    if(!ok&&rp&&!rp.p&&sinCeros(it.codigo)===rp.r)ok=true;
+    if(!ok&&tok.length){const t=norm((it.codigo||'')+' '+(it.desc||'')+' '+(it.obs||''));ok=tok.every(x=>t.includes(x))}
+    if(ok)out.push({s,it,i})})});
+  return out.sort((a,b)=>(b.s.fechaSolicitud||'').localeCompare(a.s.fechaSolicitud||'')||(+sinCeros(a.it.posicion)||0)-(+sinCeros(b.it.posicion)||0))}
+function tablaMatBusqueda(M){const MAX=200,V=M.slice(0,MAX);
+  return `<div class="card"><h2>🔎 Materiales que coinciden (${M.length})</h2><p class="small muted" style="margin-top:-6px">Busque por código, descripción (ej. <span class="mono">codo 1"</span>) o reserva / posición (ej. <span class="mono">42449700/99</span>).${M.length>MAX?` Se muestran los ${MAX} más recientes; afine la búsqueda.`:''}</p>
+  <div class="scroll"><table class="rs"><thead><tr><th>Reserva / Pos.</th><th>Código</th><th>Descripción</th><th>Cant.</th><th>Estado</th><th>Embarcación · Actividad</th><th>Solicitud</th><th></th></tr></thead><tbody>${V.map(({s,it})=>{const h=s.header||{};return `<tr>
+   <td data-l="Reserva / Pos." class="mono">${it.reserva?`<b>${esc(it.reserva)}/${esc(it.posicion||'—')}</b>`:'<span class="muted">—</span>'}</td>
+   <td data-l="Código" class="mono">${esc(it.codigo||'REFERENCIAL')}${it.bsu?' <span class="chip bsu">♻ BSU</span>':''}</td><td data-l="Descripción">${esc(it.desc)}${it.obs?`<div class="small muted">${esc(it.obs)}</div>`:''}</td>
+   <td data-l="Cant." class="mono">${esc(it.cantidad)} ${esc(it.um)}</td><td data-l="Estado">${chipSap(it.estado)||(it.reserva?chipSap('Reservado'):'<span class="muted">—</span>')}</td>
+   <td data-l="Embarcación">${esc(h.proyecto||'—')} · Pos ${esc(h.pos||'—')}<div class="small muted">${esc(h.nombreActividad||'')}</div></td>
+   <td data-l="Solicitud">${chip(s.estado)}<div class="small muted">${esc(fdt(s.fechaSolicitud))}</div></td>
+   <td><button class="btn s" data-act="open" data-id="${esc(s.id)}">Abrir</button></td></tr>`}).join('')}</tbody></table></div></div>`}
 
 /* ---------- Revisión automática ---------- */
 function revisar(s){const I=[],h=s.header||{};const pre=['Borrador','Observada'].includes(s.estado),L=pre?'aviso':'error',P=pre?'Pendiente para enviar: ':'';
@@ -1473,7 +1495,7 @@ function retrasoCard(){if(!can('validar'))return '';const L=retrasadas();if(!L.l
 function periodoEmb(nombre){const e=embBy(nombre);return (e&&e.periodo)||''}
 
 /* ============ Lectura tolerante de columnas Reserva / Posición / Estado ============ */
-const BUILD='2026-11-27 10:40';
+const BUILD='2026-11-30 10:10';
 function colRes(r){for(const k in r){if(k.includes('reserva')&&!/fecha|estado|tipo|clase/.test(k)&&String(r[k]).trim()!=='')return String(cell(r[k])).trim()}return ''}
 function colPosRes(r){for(const k of ['posicion','posicionreserva','posreserva','posres','itemreserva','posicionres'])if(r[k]!==undefined&&String(r[k]).trim()!=='')return String(cell(r[k])).trim();
   for(const k in r){if((k.startsWith('posicion')||(k.includes('pos')&&k.includes('res')))&&String(r[k]).trim()!=='')return String(cell(r[k])).trim()}return ''}
