@@ -1472,11 +1472,12 @@ function planSAP(X,e){const sap=(e&&e.sap)||{},desc=sap.descartadas||{},filas=[]
   const faltan=[];(e&&e.sistemas||[]).forEach(si=>{if(!si.grafo||!X.grafos.some(g=>g.grafo===String(si.grafo).trim()))return;(si.actividades||[]).forEach(a=>{const k=kAct(si.grafo,a.pos);if(!usadas.has(k))faltan.push(`${si.nombre} · grafo ${si.grafo} · Pos ${a.pos} — ${a.nombre}`)})});
   const sel={},upd={};filas.forEach(f=>{sel[f.k]=f.tipo==='abierta'||f.tipo==='renombrada';if(f.tipo==='renombrada')upd[f.k]=true});
   return {filas,faltan,sel,upd}}
-function abrirCargaSAP(rows,archivo,embId){const X=leerExportSAP(rows);if(!X.grafos.length){toast('No se encontraron grafos ni operaciones en el archivo.','bad');return}
+function abrirCargaSAP(rows,archivo,embId,volver){const X=leerExportSAP(rows);if(!X.grafos.length){toast('No se encontraron grafos ni operaciones en el archivo.','bad');return}
+  if(volver){S.modal={t:'sap',wide:true,X,archivo,volver,embId:'',nuevoNombre:'',filtro:'',q:'',plan:planSAP(X,volver.v)};render();return}
   let e=embId?S.embarcaciones.find(x=>x.id===embId):null;
   if(!e&&X.proyecto)e=S.embarcaciones.find(x=>x.sap&&x.sap.proyecto===X.proyecto)||null;
   S.modal={t:'sap',wide:true,X,archivo,embId:e?e.id:'',nuevoNombre:'',filtro:'',q:'',plan:planSAP(X,e)};render()}
-function mSAP(M){const e=M.embId?S.embarcaciones.find(x=>x.id===M.embId):null,P=M.plan,F=P.filas;
+function mSAP(M){const e=M.volver?M.volver.v:(M.embId?S.embarcaciones.find(x=>x.id===M.embId):null),P=M.plan,F=P.filas;
   const cnt=t=>F.filter(f=>f.tipo===t).length,nRen=cnt('renombrada')+cnt('descartadaRen'),nSel=F.filter(f=>P.sel[f.k]&&f.tipo!=='abierta'&&f.tipo!=='renombrada').length;
   const q=norm(M.q||'');const vis=F.filter(f=>(!M.filtro||(M.filtro==='ren'?(f.tipo==='renombrada'||f.tipo==='descartadaRen'):M.filtro==='desc'?f.tipo.startsWith('descartada'):f.tipo===M.filtro))&&(!q||norm(f.sis+' '+f.grafo+' '+f.nombre).includes(q)));
   const grupos=[];vis.forEach(f=>{let g=grupos.find(x=>x.grafo===f.grafo);if(!g)grupos.push(g={grafo:f.grafo,sis:f.sis,sisNuevo:f.sisNuevo,filas:[]});g.filas.push(f)});
@@ -1484,7 +1485,8 @@ function mSAP(M){const e=M.embId?S.embarcaciones.find(x=>x.id===M.embId):null,P=
   const btnF=(v,l,n)=>`<button class="btn s ${M.filtro===v?'p':''}" data-act="sapFiltro" data-v="${v}">${l}${n!=null?` (${n})`:''}</button>`;
   return `<h2>Actividades desde SAP · lista de chequeo</h2>
   <p class="small muted" style="margin-top:-8px">Archivo <b>${esc(M.archivo)}</b>${M.X.proyecto?` · proyecto SAP <span class="mono">${esc(M.X.proyecto)}</span>`:''} · ${M.X.grafos.length} grafo(s) · ${F.length} operación(es). Operación 0010 = Pos. 1, 0020 = Pos. 2…</p>
-  <div class="grid g2" style="margin-bottom:8px"><div><label>Embarcación</label><select data-ch="sapEmb"><option value="">— Nueva embarcación —</option>${S.embarcaciones.slice().sort((a,b)=>a.nombre.localeCompare(b.nombre)).map(x=>`<option value="${esc(x.id)}" ${x.id===M.embId?'selected':''}>${esc(x.nombre)}${x.sap&&x.sap.proyecto?' · '+esc(x.sap.proyecto):''}</option>`).join('')}</select></div>
+  ${M.volver?`<div class="small" style="margin-bottom:8px">Embarcación: <b>${esc(e.nombre||'(nueva, sin nombre aún)')}</b> · lo que marque se agrega al formulario; luego presione <b>Guardar</b> en la embarcación.</div>`:''}
+  <div class="grid g2" style="margin-bottom:8px;${M.volver?'display:none':''}"><div><label>Embarcación</label><select data-ch="sapEmb"><option value="">— Nueva embarcación —</option>${S.embarcaciones.slice().sort((a,b)=>a.nombre.localeCompare(b.nombre)).map(x=>`<option value="${esc(x.id)}" ${x.id===M.embId?'selected':''}>${esc(x.nombre)}${x.sap&&x.sap.proyecto?' · '+esc(x.sap.proyecto):''}</option>`).join('')}</select></div>
    ${e?(e.sap&&e.sap.proyecto&&M.X.proyecto&&e.sap.proyecto!==M.X.proyecto?`<div class="bad small" style="align-self:end">⚠ Esta embarcación tiene el proyecto SAP <b>${esc(e.sap.proyecto)}</b> y el archivo es de <b>${esc(M.X.proyecto)}</b>. Verifique que sea la embarcación correcta.</div>`:`<div class="small muted" style="align-self:end">${e.sap&&e.sap.carga?`Última carga SAP: ${esc(fdt(e.sap.carga.fecha))} por ${esc(e.sap.carga.por||'')}`:'Primera carga desde SAP para esta embarcación.'}</div>`)
    :`<div><label>Nombre de la nueva embarcación</label><input data-b="modal.nuevoNombre" value="${esc(M.nuevoNombre)}" placeholder="Ej. EP TASA 210"></div>`}</div>
   ${nRen?`<div class="warn" style="margin-bottom:8px">⚠ <b>${nRen} actividad(es) cambiaron de nombre en SAP</b> (mismo grafo y Pos.). Revíselas en el filtro <b>Renombradas</b>. Si la actualiza, el Reservatron comparará con el nombre nuevo.</div>`:''}
@@ -1496,22 +1498,27 @@ function mSAP(M){const e=M.embId?S.embarcaciones.find(x=>x.id===M.embId):null,P=
     <td data-l="Actividad">${esc(f.nombre)}${(f.tipo==='renombrada'||f.tipo==='descartadaRen')?`<div class="small" style="color:#a15c00">antes: “${esc(f.antes)}”</div>`:''}${f.tipo==='renombrada'?`<label class="small" style="display:flex;gap:6px;align-items:center;margin:2px 0 0;font-weight:500"><input type="checkbox" style="width:auto" data-ch="sapUpd" data-k="${esc(f.k)}" ${P.upd[f.k]?'checked':''}> Actualizar al nombre de SAP${f.uso?` <b style="color:var(--bad)">· ${f.uso} solicitud(es) en curso usan esta actividad</b>`:''}</label>`:''}</td><td data-l="Estado">${tag(f)}</td></tr>`}).join('')}`}).join('')||'<tr><td colspan="5" class="muted">Sin resultados con este filtro.</td></tr>'}
   </tbody></table></div>
   <p class="small muted" style="margin:8px 0 0">Las actividades que deje <b>sin marcar</b> se recuerdan como “no seleccionadas” y no se volverán a proponer como nuevas. Nada se elimina de la app.</p>
-  <div class="mfoot"><button class="btn" data-act="closeM">Cancelar</button><button class="btn p" data-act="sapOK" ${!e&&!String(M.nuevoNombre||'').trim()?'disabled':''}>Guardar (${nSel} por abrir${nRen?` · ${F.filter(f=>f.tipo==='renombrada'&&P.upd[f.k]).length} renombre(s)`:''})</button></div>`}
-async function guardarSAP(M){const P=M.plan,X=M.X;let e=M.embId?clone(S.embarcaciones.find(x=>x.id===M.embId)):null;
-  if(!e){const nom=String(M.nuevoNombre||'').trim().toUpperCase();if(!nom){toast('Escriba el nombre de la embarcación.','bad');return false}
-    if(S.embarcaciones.some(x=>norm(x.nombre)===norm(nom))){toast('Ya existe una embarcación con ese nombre: elíjala en la lista.','bad');return false}
-    e={id:newId('embarcaciones'),nombre:nom,estado:'Activo',contactos:[],sistemas:[]}}
-  e.sistemas=e.sistemas||[];const sap=e.sap=e.sap||{};sap.descartadas=sap.descartadas||{};if(X.proyecto)sap.proyecto=X.proyecto;
+  <div class="mfoot"><button class="btn" data-act="${M.volver?'embCancelSAP':'closeM'}">${M.volver?'Volver al formulario':'Cancelar'}</button><button class="btn p" data-act="sapOK" ${!e&&!String(M.nuevoNombre||'').trim()?'disabled':''}>${M.volver?'Agregar al formulario (':'Guardar ('}${nSel} por abrir${nRen?` · ${F.filter(f=>f.tipo==='renombrada'&&P.upd[f.k]).length} renombre(s)`:''})</button></div>`}
+function aplicarSAP(e,M){const P=M.plan,X=M.X;e.sistemas=e.sistemas||[];const sap=e.sap=e.sap||{};sap.descartadas=sap.descartadas||{};if(X.proyecto)sap.proyecto=X.proyecto;
   let nA=0,nR=0,nD=0;
   P.filas.forEach(f=>{let si=e.sistemas.find(x=>String(x.grafo||'').trim()===f.grafo);
     if(f.tipo==='renombrada'){if(P.upd[f.k]&&si){const a=si.actividades.find(x=>posKey(x.pos)===posKey(f.pos));if(a){a.nombre=f.nombre;nR++}}return}
     if(f.tipo==='abierta')return;
-    if(P.sel[f.k]){if(!si){si=e.sistemas.find(x=>!x.grafo&&norm(x.nombre)===norm(f.sis));if(si)si.grafo=f.grafo;else e.sistemas.push(si={nombre:f.sis,grafo:f.grafo,actividades:[]})}
-      si.actividades=si.actividades||[];si.actividades.push({pos:f.pos,nombre:f.nombre});si.actividades.sort((a,b)=>(+a.pos||0)-(+b.pos||0));delete sap.descartadas[f.k];nA++}
+    if(P.sel[f.k]){if(!si){si=e.sistemas.find(x=>!String(x.grafo||'').trim()&&norm(x.nombre)===norm(f.sis));if(si)si.grafo=f.grafo;else e.sistemas.push(si={nombre:f.sis,grafo:f.grafo,actividades:[]})}
+      si.actividades=(si.actividades||[]).filter(a=>String(a.pos).trim()||String(a.nombre).trim());si.actividades.push({pos:f.pos,nombre:f.nombre});si.actividades.sort((a,b)=>(+a.pos||0)-(+b.pos||0));delete sap.descartadas[f.k];nA++}
     else{sap.descartadas[f.k]=f.nombre;nD++}});
-  sap.carga={fecha:nowISO(),por:S.cuenta,archivo:M.archivo};e.ultimaCarga={fecha:nowISO(),por:S.cuenta,archivo:M.archivo};
-  const b=clone(e);delete b.id;await setDoc('embarcaciones/'+e.id,b);
+  e.sistemas=e.sistemas.filter(x=>String(x.nombre||'').trim()||String(x.grafo||'').trim()||(x.actividades||[]).length);
+  sap.carga={fecha:nowISO(),por:S.cuenta,archivo:M.archivo};e.ultimaCarga={fecha:nowISO(),por:S.cuenta,archivo:M.archivo};return {nA,nR,nD}}
+async function guardarSAP(M){let e=M.embId?clone(S.embarcaciones.find(x=>x.id===M.embId)):null;
+  if(!e){const nom=String(M.nuevoNombre||'').trim().toUpperCase();if(!nom){toast('Escriba el nombre de la embarcación.','bad');return false}
+    if(S.embarcaciones.some(x=>norm(x.nombre)===norm(nom))){toast('Ya existe una embarcación con ese nombre: elíjala en la lista.','bad');return false}
+    e={id:newId('embarcaciones'),nombre:nom,estado:'Activo',contactos:[],sistemas:[]}}
+  const {nA,nR,nD}=aplicarSAP(e,M);const b=clone(e);delete b.id;await setDoc('embarcaciones/'+e.id,b);
   toast(`${e.nombre}: ${nA} actividad(es) abiertas${nR?`, ${nR} renombrada(s)`:''}${nD?`, ${nD} no seleccionada(s) recordadas`:''}.`);return true}
+/* Directorio de contactos: los encargados ya registrados en todas las embarcaciones */
+function directorioContactos(){const m={};S.embarcaciones.forEach(e=>(e.contactos||[]).forEach(c=>{const k=String(c.correo||'').trim().toLowerCase();if(!k)return;
+    const x=m[k]||(m[k]={cargo:c.cargo||'',nombre:String(c.nombre||'').trim(),correo:String(c.correo).trim(),alerta:c.alerta,n:0,embs:[]});x.n++;x.embs.push(e.nombre);if(!x.nombre&&c.nombre)x.nombre=String(c.nombre).trim();if(!x.cargo&&c.cargo)x.cargo=c.cargo}));
+  return Object.values(m).sort((a,b)=>String(a.cargo).localeCompare(String(b.cargo))||a.nombre.localeCompare(b.nombre))}
 function mImpEmb(M){const r=M.plan.res;const lst=(t,l,c)=>l.length?`<details ${l.length<=8?'open':''} style="margin-top:8px"><summary><b>${t} (${l.length})</b></summary><div class="small" style="max-height:160px;overflow:auto;padding:4px 0 0 14px;color:${c||'inherit'}">${l.map(x=>esc(x)).join('<br>')}</div></details>`:'';
   const cambios=r.nuevasEmb.length+r.nuevosSis.length+r.nuevasAct.length+(M.updGrafo?r.difGrafo.length:0)+(M.updNombre?r.difNombre.length:0);
   return `<h2>Carga de actividades y grafos</h2><p class="small muted" style="margin-top:-8px">Archivo <b>${esc(M.archivo)}</b> · ${M.plan.filas} fila(s) leídas. Solo se <b>agrega</b> lo nuevo; lo que ya existe se conserva y <b>no se elimina nada</b>.</p>
@@ -1558,7 +1565,7 @@ function retrasoCard(){if(!can('validar'))return '';const L=retrasadas();if(!L.l
 function periodoEmb(nombre){const e=embBy(nombre);return (e&&e.periodo)||''}
 
 /* ============ Lectura tolerante de columnas Reserva / Posición / Estado ============ */
-const BUILD='2026-12-12 12:00';
+const BUILD='2026-12-12 12:40';
 function colRes(r){for(const k in r){if(k.includes('reserva')&&!/fecha|estado|tipo|clase/.test(k)&&String(r[k]).trim()!=='')return String(cell(r[k])).trim()}return ''}
 function colPosRes(r){for(const k of ['posicion','posicionreserva','posreserva','posres','itemreserva','posicionres'])if(r[k]!==undefined&&String(r[k]).trim()!=='')return String(cell(r[k])).trim();
   for(const k in r){if((k.startsWith('posicion')||(k.includes('pos')&&k.includes('res')))&&String(r[k]).trim()!=='')return String(cell(r[k])).trim()}return ''}
@@ -1598,13 +1605,17 @@ function mMat(M){const v=M.v,c=v.calc;let test='';
 function mEmb(M){const v=M.v;return `<h2>${M.isNew?'Nueva embarcación':'Editar embarcación'}</h2>
   <div class="grid" style="grid-template-columns:2fr 1fr"><div><label>Nombre (como figura en "Proyecto")</label><input data-b="modal.v.nombre" value="${esc(v.nombre)}" placeholder="RM HERCULES 1"></div><div><label>Estado del proyecto</label><select data-b="modal.v.estado">${EST_PROY.map(x=>`<option ${estProy(v)===x?'selected':''}>${x}</option>`).join('')}</select></div></div>
   <div style="margin-top:10px"><label>Periodo del proyecto</label><select data-b="modal.v.periodo"><option value="">— Sin periodo —</option>${periodosList().map(x=>`<option ${v.periodo===x.nombre?'selected':''}>${esc(x.nombre)}</option>`).join('')}</select><div class="small muted">Las solicitudes de esta embarcación toman este periodo al enviarse. Los periodos se crean en Gestión → Periodos.</div></div>
-  <div class="card" style="margin:12px 0 0;background:#fffaf2"><div class="row"><b>Contactos que reciben correos</b><div style="flex:1"></div><button class="btn s" data-act="embAddCon">+ Contacto</button></div>
+  <div class="card" style="margin:12px 0 0;background:#fffaf2"><div class="row"><b>Contactos que reciben correos</b><div style="flex:1"></div><button class="btn s" data-act="embAddCon" title="Contacto que aún no está en el directorio">+ Contacto nuevo</button></div>
+   ${(()=>{const ya=new Set((v.contactos||[]).map(c=>String(c.correo||'').trim().toLowerCase())),D=directorioContactos().filter(c=>!ya.has(c.correo.toLowerCase())),G={};D.forEach(c=>(G[c.cargo||'Sin cargo']=G[c.cargo||'Sin cargo']||[]).push(c));
+     const otras=S.embarcaciones.filter(e=>e.id!==v.id&&(e.contactos||[]).length).sort((a,b)=>a.nombre.localeCompare(b.nombre));
+     return D.length||otras.length?`<div class="grid g2" style="margin-top:8px">${D.length?`<div><label>Agregar del directorio (${D.length})</label><select data-ch="embDirAdd"><option value="">— Elegir encargado —</option>${Object.entries(G).map(([g,l])=>`<optgroup label="${esc(g)}">${l.map(c=>`<option value="${esc(c.correo)}">${esc(c.nombre||c.correo)} · ${esc(c.correo)}</option>`).join('')}</optgroup>`).join('')}</select></div>`:''}
+      ${otras.length?`<div><label>Copiar todos los contactos de…</label><select data-ch="embCopyCon"><option value="">— Elegir embarcación —</option>${otras.map(e=>`<option value="${esc(e.id)}">${esc(e.nombre)} (${(e.contactos||[]).length})</option>`).join('')}</select></div>`:''}</div>`:''})()}
    ${(v.contactos||[]).map((c,i)=>`<div class="grid" style="grid-template-columns:1.2fr 1.2fr 1.6fr auto;margin-top:10px;align-items:center"><select data-b="modal.v.contactos.${i}.cargo">${cargosList().concat(cargosList().includes(c.cargo)||!c.cargo?[]:[c.cargo]).map(x=>`<option ${c.cargo===x?'selected':''}>${esc(x)}</option>`).join('')}</select><input placeholder="Nombre" data-b="modal.v.contactos.${i}.nombre" value="${esc(c.nombre)}"><input type="email" placeholder="correo@empresa.com" data-b="modal.v.contactos.${i}.correo" value="${esc(c.correo)}"><button class="btn s d" data-act="embDelCon" data-i="${i}">✕</button></div>
    <label style="display:flex;gap:6px;align-items:center;font-weight:500;margin:4px 0 0;font-size:12px"><input type="checkbox" style="width:auto" data-b="modal.v.contactos.${i}.alerta" ${c.alerta!==false?'checked':''}> Incluir en los correos de la solicitud (${c.cargo===CARGO_ALERTA?'Correo 3 · PARA':'Correo 2 · CC'})</label>`).join('')||'<div class="small muted" style="margin-top:6px">Sin contactos. Los cargos se definen en Gestión → Cargos.</div>'}</div>
   ${(v.sistemas||[]).map((s,i)=>`<div class="card" style="margin:12px 0 0;background:#f8fafc"><div class="grid" style="grid-template-columns:2fr 1fr auto;align-items:end"><div><label>Sistema</label><input data-b="modal.v.sistemas.${i}.nombre" value="${esc(s.nombre)}"></div><div><label>Grafo</label><input class="mono" data-b="modal.v.sistemas.${i}.grafo" value="${esc(s.grafo)}"></div><button class="btn s d" data-act="embDelSis" data-i="${i}">✕</button></div>${(()=>{const l=s.nombre&&v.nombre?empConAcceso(v.nombre,s.nombre):[];return l.length?`<div class="small muted" style="margin-top:4px">🔒 Proveedores con acceso restringido habilitados: ${l.map(esc).join(', ')}</div>`:''})()}
    ${(s.actividades||[]).map((a,j)=>`<div class="grid" style="grid-template-columns:90px 1fr auto;margin-top:6px;align-items:center"><input class="mono" placeholder="Pos" data-b="modal.v.sistemas.${i}.actividades.${j}.pos" value="${esc(a.pos)}"><input placeholder="Nombre de actividad" data-b="modal.v.sistemas.${i}.actividades.${j}.nombre" value="${esc(a.nombre)}"><button class="btn s d" data-act="embDelAct" data-i="${i}" data-j="${j}">✕</button></div>`).join('')}
    <button class="btn s" style="margin-top:8px" data-act="embAddAct" data-i="${i}">+ Actividad</button></div>`).join('')}
-  <button class="btn s" style="margin-top:12px" data-act="embAddSis">+ Sistema</button>
+  <div class="row" style="margin-top:12px;gap:8px"><button class="btn s" data-act="embAddSis">+ Sistema</button><button class="btn s p" data-act="embSAP" title="Elegir las actividades desde el Excel exportado de SAP">⬆ Cargar actividades desde export SAP</button>${v.sap&&v.sap.proyecto?`<span class="small muted">Proyecto SAP ${esc(v.sap.proyecto)}${v.sap.carga?' · última carga '+esc(fdt(v.sap.carga.fecha)):''}</span>`:''}</div>
   <div class="mfoot">${!M.isNew?'<button class="btn d" data-act="embDel" style="margin-right:auto">Eliminar</button>':''}<button class="btn" data-act="closeM">Cancelar</button><button class="btn p" data-act="embOK">Guardar</button></div>`}
 function mReserva(M){return `<h2>Actualizar reserva y posiciones</h2>
   <div class="tabs"><button class="${M.tab!=='xl'?'on':''}" data-act="resTab" data-t="man">Manual</button><button class="${M.tab==='xl'?'on':''}" data-act="resTab" data-t="xl">Desde Excel</button></div>
@@ -1776,7 +1787,11 @@ const ACT={
     S.modal={t:'confirm',title:'Eliminar referencial',msg:`¿Eliminar "${m.desc}" de los códigos por crear?`+(usos.length?` Aún figura sin código en ${usos.length} solicitud(es) (${usos.slice(0,4).map(s=>s.header&&s.header.proyecto||s.id).join(', ')}${usos.length>4?'…':''}); allí quedará como texto, sin pedido de código.`:''),ok:'Eliminar',danger:true,
       fn:async()=>{await delDoc('materiales/'+m.id);toast('Referencial eliminado.');render()}};render()},
   sapFiltro(el){S.modal.filtro=el.dataset.v;render()},
-  async sapOK(){const M=S.modal;try{if(await guardarSAP(M)){S.modal=null;render()}}catch(e){toast('No se pudo guardar: '+(e.message||e),'bad')}},
+  async sapOK(){const M=S.modal;if(M.volver){const V=M.volver;const r=aplicarSAP(V.v,M);S.modal=V;render();toast(`${r.nA} actividad(es) agregadas${r.nR?`, ${r.nR} renombrada(s)`:''}. Revise y presione Guardar.`);return}
+    try{if(await guardarSAP(M)){S.modal=null;render()}}catch(e){toast('No se pudo guardar: '+(e.message||e),'bad')}},
+  async embSAP(){const V=S.modal;const f=await pickFile('.xlsx,.xls,.csv');if(!f)return;let rows;try{rows=await readXL(f)}catch(e){toast('No se pudo leer el archivo: '+e.message,'bad');return}
+    if(!esExportSAP(rows)){toast('El archivo no parece un export de SAP (columnas Grafo / Operación / Descripción Operación).','bad');return}abrirCargaSAP(rows,f.name,null,V)},
+  embCancelSAP(){const M=S.modal;if(M&&M.volver){S.modal=M.volver;render()}else{S.modal=null;render()}},
   async recargaOK(){const M=S.modal;S.modal=null;render();try{await crearRecarga(M)}catch(e){toast('No se pudo generar la solicitud: '+(e.message||e),'bad')}render()},
   delItem(el){S.draft.items.splice(+el.dataset.i,1);S.dirty=true;render()},
   delItemQ(el){const i=+el.dataset.i,it=S.draft.items[i];if(!it)return;S.modal={t:'confirm',title:'Eliminar material',msg:`¿Quitar de la solicitud el material ${i+1}: ${it.codigo||'REFERENCIAL'} — ${it.desc} (${it.cantidad} ${it.um})?`,ok:'Eliminar',danger:true,
@@ -1883,13 +1898,14 @@ const ACT={
     for(const s of S.solicitudes){if(S.draft&&s.id===S.draft.id)continue;if((s.items||[]).some(i=>i.refId===M.ref.id&&!i.codigo)){const c=clone(s);c.items.forEach(upd);hist(c,`Asignó código ${code} a referencial`);delete c.id;await setDoc('solicitudes/'+s.id,c)}}
     if(S.draft&&S.draft.items.some(i=>i.codigo===code))S.dirty=true;
     S.modal=null;render();toast('Código asignado: '+code)},
-  embModal(el){const e=el.dataset.id&&S.embarcaciones.find(x=>x.id===el.dataset.id);S.modal={t:'emb',wide:true,isNew:!e,v:e?clone(e):{nombre:'',sistemas:[{nombre:'',grafo:'',actividades:[{pos:'',nombre:''}]}]}};render()},
+  embModal(el){const e=el.dataset.id&&S.embarcaciones.find(x=>x.id===el.dataset.id);S.modal={t:'emb',wide:true,isNew:!e,v:e?clone(e):{nombre:'',estado:'Activo',contactos:[],sistemas:[]}};render()},
   embAddSis(){S.modal.v.sistemas=S.modal.v.sistemas||[];S.modal.v.sistemas.push({nombre:'',grafo:'',actividades:[]});render()},
   embDelSis(el){S.modal.v.sistemas.splice(+el.dataset.i,1);render()},
   embAddAct(el){const s=S.modal.v.sistemas[+el.dataset.i];s.actividades=s.actividades||[];s.actividades.push({pos:'',nombre:''});render()},
   embDelAct(el){S.modal.v.sistemas[+el.dataset.i].actividades.splice(+el.dataset.j,1);render()},
   async embOK(){const v=S.modal.v;if(!v.nombre.trim()){toast('Ingrese el nombre.','bad');return}const id=v.id||newId('embarcaciones');
     const b={nombre:v.nombre.trim().toUpperCase(),estado:v.estado||'Activo',periodo:v.periodo||'',contactos:(v.contactos||[]).filter(c=>String(c.correo||'').trim()).map(c=>({cargo:c.cargo||'',nombre:String(c.nombre||'').trim(),correo:String(c.correo).trim(),alerta:c.alerta===undefined?c.cargo===CARGO_ALERTA:!!c.alerta})),sistemas:(v.sistemas||[]).filter(s=>s.nombre.trim()).map(s=>({nombre:s.nombre.trim().toUpperCase(),grafo:String(s.grafo||'').trim(),actividades:(s.actividades||[]).filter(a=>String(a.pos).trim()||a.nombre.trim()).map(a=>({pos:String(a.pos).trim(),nombre:a.nombre.trim()}))}))};
+    if(v.sap)b.sap=clone(v.sap);if(v.ultimaCarga)b.ultimaCarga=clone(v.ultimaCarga);
     S.modal=null;render();await setDoc('embarcaciones/'+id,b);toast('Embarcación guardada')},
   embDel(){const v=S.modal.v;S.modal={t:'confirm',title:'Eliminar embarcación',msg:`¿Eliminar ${v.nombre} con todos sus sistemas?`,ok:'Eliminar',danger:true,fn:()=>delDoc('embarcaciones/'+v.id)};render()},
   async importEmb(el){const f=await pickFile('.xlsx,.xls,.csv');if(!f)return;let rows;try{rows=await readXL(f)}catch(e){toast('No se pudo leer el archivo: '+e.message,'bad');return}
@@ -2093,6 +2109,10 @@ const CH={
   async estSap(el){const d=S.draft,i=+el.dataset.i,it=d.items[i],v=el.value;setEstSap(it,v);hist(d,`Código ${it.codigo}: ${v||'sin estado SAP'}`);
     if(d.items.every(x=>x.reserva||isBloq(x))&&d.items.some(x=>x.reserva)&&['Validada','Exportada'].includes(d.estado))d.estado='Reservada';
     await saveDraft(null);marcarCatalogo(it.codigo,v);toast(`${it.codigo}: ${v||'sin estado'}`);if(v==='Desbloqueado'&&!it.reserva)ofrecerRecarga(d.id,i)},
+  embDirAdd(el){const c=directorioContactos().find(x=>x.correo===el.value);if(!c)return;const v=S.modal.v;v.contactos=v.contactos||[];
+    v.contactos.push({cargo:c.cargo||CARGO_ALERTA,nombre:c.nombre,correo:c.correo,alerta:c.alerta===undefined?c.cargo===CARGO_ALERTA:c.alerta!==false});render()},
+  embCopyCon(el){const e=S.embarcaciones.find(x=>x.id===el.value);if(!e)return;const v=S.modal.v;v.contactos=v.contactos||[];const ya=new Set(v.contactos.map(c=>String(c.correo||'').trim().toLowerCase()));let n=0;
+    (e.contactos||[]).forEach(c=>{const k=String(c.correo||'').trim().toLowerCase();if(k&&!ya.has(k)){v.contactos.push(clone(c));ya.add(k);n++}});v.contactos=v.contactos.filter(c=>String(c.correo||'').trim()||String(c.nombre||'').trim());render();toast(`${n} contacto(s) copiados de ${e.nombre}.`)},
   sapSel(el){S.modal.plan.sel[el.dataset.k]=el.checked;render()},
   sapUpd(el){S.modal.plan.upd[el.dataset.k]=el.checked;render()},
   sapGrupo(el){const P=S.modal.plan;P.filas.filter(f=>f.grafo===el.dataset.g&&f.tipo!=='abierta'&&f.tipo!=='renombrada'&&(el.checked?!f.libre:true)).forEach(f=>P.sel[f.k]=el.checked);render()},
