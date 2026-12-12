@@ -740,10 +740,10 @@ function vMateriales(){const q=norm(S.matQ);const ed=can('editar_mat');
 /* ---------- Embarcaciones ---------- */
 function vEmb(){const ed=can('editar_emb');const f=S.embF||'';
   const L=S.embarcaciones.filter(e=>!f||estProy(e)===f).slice().sort((a,b)=>a.nombre.localeCompare(b.nombre));
-  return `<div class="head"><h1>Embarcaciones · Proyectos</h1><select style="width:auto" data-b="embF" data-rr="1"><option value="">Todos los estados</option>${EST_PROY.map(x=>`<option ${f===x?'selected':''}>${x}</option>`).join('')}</select><div class="sp"></div>${ed?'<button class="btn" data-act="plantillaEmb">⬇ Plantilla</button><button class="btn p" data-act="importEmb">⬆ Cargar actividades y grafos (Excel)</button><button class="btn a" data-act="embModal">+ Embarcación</button>':''}</div>
+  return `<div class="head"><h1>Embarcaciones · Proyectos</h1><select style="width:auto" data-b="embF" data-rr="1"><option value="">Todos los estados</option>${EST_PROY.map(x=>`<option ${f===x?'selected':''}>${x}</option>`).join('')}</select><div class="sp"></div>${ed?'<button class="btn" data-act="plantillaEmb">⬇ Plantilla</button><button class="btn p" data-act="importEmb" title="Acepta el export de SAP (Grafo / Operación / Descripción) o la plantilla de la app">⬆ Cargar actividades (export SAP o Excel)</button><button class="btn a" data-act="embModal">+ Embarcación</button>':''}</div>
   <p class="muted small" style="margin-top:-6px">Cada embarcación tiene sistemas (con su grafo), actividades (Pos.), contactos que reciben los correos y un estado de proyecto. Un proyecto <b>Cerrado</b> ya no recibe solicitudes ni reservas.</p>
   ${L.length?L.map(e=>`<div class="card"><div class="row"><h2 style="margin:0">${esc(e.nombre)}</h2>${chipP(estProy(e))}<span class="muted small">${(e.sistemas||[]).length} sistema(s) · ${(e.sistemas||[]).reduce((a,x)=>a+(x.actividades||[]).length,0)} actividad(es) · ${(e.contactos||[]).length} contacto(s)${e.ultimaCarga?` · última carga ${esc(fdt(e.ultimaCarga.fecha))}`:''}</span><div style="flex:1"></div>
-   ${e.periodo?`<span class="chip e-Reservada">📅 ${esc(e.periodo)}</span>`:''}${ed?`<select style="width:auto" data-ch="embPeriodo" data-id="${esc(e.id)}" title="Periodo del proyecto"><option value="">Sin periodo</option>${periodosList().map(x=>`<option ${e.periodo===x.nombre?'selected':''}>${esc(x.nombre)}</option>`).join('')}</select><select style="width:auto" data-ch="embEstado" data-id="${esc(e.id)}">${EST_PROY.map(x=>`<option ${estProy(e)===x?'selected':''}>${x}</option>`).join('')}</select><button class="btn s" data-act="embModal" data-id="${esc(e.id)}">Editar</button>`:''}</div>
+   ${e.periodo?`<span class="chip e-Reservada">📅 ${esc(e.periodo)}</span>`:''}${ed?`<select style="width:auto" data-ch="embPeriodo" data-id="${esc(e.id)}" title="Periodo del proyecto"><option value="">Sin periodo</option>${periodosList().map(x=>`<option ${e.periodo===x.nombre?'selected':''}>${esc(x.nombre)}</option>`).join('')}</select><select style="width:auto" data-ch="embEstado" data-id="${esc(e.id)}">${EST_PROY.map(x=>`<option ${estProy(e)===x?'selected':''}>${x}</option>`).join('')}</select><button class="btn s" data-act="importEmb" data-id="${esc(e.id)}" title="Cargar o actualizar actividades con el export de SAP de esta embarcación">⬆ Export SAP</button><button class="btn s" data-act="embModal" data-id="${esc(e.id)}">Editar</button>`:''}</div>
    <div class="grid" style="grid-template-columns:minmax(0,2fr) minmax(220px,1fr);margin-top:8px"><div class="scroll"><table class="rs"><thead><tr><th>Sistema</th><th>Grafo</th><th>Actividades (Pos. — nombre)</th></tr></thead><tbody>${(e.sistemas||[]).map(s=>`<tr><td data-l="Sistema"><b>${esc(s.nombre)}</b></td><td data-l="Grafo" class="mono">${esc(s.grafo)}</td><td data-l="Actividades">${(s.actividades||[]).map(a=>`<div><span class="mono">${esc(a.pos)}</span> — ${esc(a.nombre)}</div>`).join('')||'—'}</td></tr>`).join('')||'<tr><td colspan="3" class="muted">Sin sistemas</td></tr>'}</tbody></table></div>
    <div><div class="small" style="font-weight:600;color:var(--muted);margin-bottom:4px">CONTACTOS / CORREOS <span style="font-weight:400">(🔔 recibe alertas)</span></div>${(e.contactos||[]).map(c=>`<div class="small" style="padding:3px 0">${esAlerta(c)?'🔔 ':''}<b>${esc(c.cargo)}</b>${c.nombre?' — '+esc(c.nombre):''}<br><span class="mono">${esc(c.correo)}</span></div>`).join('')||'<span class="muted small">Sin contactos</span>'}</div></div></div>`).join(''):'<div class="card empty">No hay embarcaciones con este filtro.</div>'}`}
 
@@ -1449,6 +1449,69 @@ function aplicarPlanEmb(P,updG,updN){const out=[];for(const [k,e] of Object.entr
     if(updG)P.res.difGrafo.filter(d=>norm(d.emb)===k).forEach(d=>{const si=e.sistemas.find(x=>x.nombre===d.sis);if(si)si.grafo=d.nuevo});
     if(updN)P.res.difNombre.filter(d=>norm(d.emb)===k).forEach(d=>{const si=e.sistemas.find(x=>x.nombre===d.sis);const a=si&&si.actividades.find(x=>posKey(x.pos)===posKey(d.pos));if(a)a.nombre=d.nuevo});
     const prev=S.embarcaciones.find(x=>x.id===e.id);const a=JSON.stringify((prev||{}).sistemas||null),b=JSON.stringify(e.sistemas);if(!prev||a!==b)out.push(e)}return out}
+
+/* ============ Actividades desde el EXPORT de SAP (lista de chequeo por grafo) ============ */
+const esExportSAP=rows=>rows.length&&rows.slice(0,5).some(r=>'grafo' in r&&'operacion' in r&&('descripcionoperacion' in r||'descripcionoper' in r));
+const opAPos=op=>{const t=String(op??'').trim().replace(/\.0+$/,'');if(!/^\d+$/.test(t))return t;const n=parseInt(t,10);return n>=10&&n%10===0?String(n/10):String(n)};
+const kAct=(g,p)=>String(g).trim()+'|'+posKey(p);
+function leerExportSAP(rows){const G={};let proyecto='';const peps=new Set();
+  rows.forEach(r=>{const g=String(cell(r.grafo)).replace(/\.0+$/,'').trim(),op=String(cell(r.operacion)).trim(),nom=String(cell(r.descripcionoperacion||r.descripcionoper||'')).trim();
+    if(!g||!op)return;if(r.proyecto&&!proyecto)proyecto=String(cell(r.proyecto));if(r.elempep)peps.add(String(cell(r.elempep)));
+    const gr=G[g]||(G[g]={grafo:g,desc:String(cell(r.descripciongrafo||'')).trim().toUpperCase(),pep:String(cell(r.elempep||'')),ops:[]});
+    const pos=opAPos(op);if(!gr.ops.some(o=>posKey(o.pos)===posKey(pos)))gr.ops.push({op:op.padStart(4,'0'),pos,nombre:nom})});
+  Object.values(G).forEach(g=>g.ops.sort((a,b)=>(+a.pos||0)-(+b.pos||0)));
+  return {grafos:Object.values(G).sort((a,b)=>a.desc.localeCompare(b.desc)||a.grafo.localeCompare(b.grafo)),proyecto,peps:[...peps]}}
+const esLibre=n=>/^\s*libre\s*$/i.test(n||'');
+/* Arma la lista de chequeo comparando con lo que ya tiene la embarcación */
+function planSAP(X,e){const sap=(e&&e.sap)||{},desc=sap.descartadas||{},filas=[];const usadas=new Set();
+  const enUso=(g,pos)=>(S.solicitudes||[]).filter(s=>!['Anulada','Reservada','Atendida'].includes(estadoEf(s))&&String(s.header&&s.header.grafo||'')===String(g)&&posKey(s.header.pos)===posKey(pos)).length;
+  X.grafos.forEach(gr=>{const si=e&&(e.sistemas||[]).find(x=>String(x.grafo||'').trim()===gr.grafo);
+    gr.ops.forEach(o=>{const k=kAct(gr.grafo,o.pos);const a=si&&(si.actividades||[]).find(x=>posKey(x.pos)===posKey(o.pos));if(a)usadas.add(k);
+      let tipo='nueva';if(a)tipo=norm(a.nombre)===norm(o.nombre)?'abierta':'renombrada';else if(desc[k]!==undefined)tipo=norm(desc[k])===norm(o.nombre)?'descartada':'descartadaRen';
+      filas.push({k,grafo:gr.grafo,sis:si?si.nombre:gr.desc,sisNuevo:!si,op:o.op,pos:o.pos,nombre:o.nombre,tipo,antes:a?a.nombre:(desc[k]||''),libre:esLibre(o.nombre),uso:tipo==='renombrada'?enUso(gr.grafo,o.pos):0})})});
+  const faltan=[];(e&&e.sistemas||[]).forEach(si=>{if(!si.grafo||!X.grafos.some(g=>g.grafo===String(si.grafo).trim()))return;(si.actividades||[]).forEach(a=>{const k=kAct(si.grafo,a.pos);if(!usadas.has(k))faltan.push(`${si.nombre} · grafo ${si.grafo} · Pos ${a.pos} — ${a.nombre}`)})});
+  const sel={},upd={};filas.forEach(f=>{sel[f.k]=f.tipo==='abierta'||f.tipo==='renombrada';if(f.tipo==='renombrada')upd[f.k]=true});
+  return {filas,faltan,sel,upd}}
+function abrirCargaSAP(rows,archivo,embId){const X=leerExportSAP(rows);if(!X.grafos.length){toast('No se encontraron grafos ni operaciones en el archivo.','bad');return}
+  let e=embId?S.embarcaciones.find(x=>x.id===embId):null;
+  if(!e&&X.proyecto)e=S.embarcaciones.find(x=>x.sap&&x.sap.proyecto===X.proyecto)||null;
+  S.modal={t:'sap',wide:true,X,archivo,embId:e?e.id:'',nuevoNombre:'',filtro:'',q:'',plan:planSAP(X,e)};render()}
+function mSAP(M){const e=M.embId?S.embarcaciones.find(x=>x.id===M.embId):null,P=M.plan,F=P.filas;
+  const cnt=t=>F.filter(f=>f.tipo===t).length,nRen=cnt('renombrada')+cnt('descartadaRen'),nSel=F.filter(f=>P.sel[f.k]&&f.tipo!=='abierta'&&f.tipo!=='renombrada').length;
+  const q=norm(M.q||'');const vis=F.filter(f=>(!M.filtro||(M.filtro==='ren'?(f.tipo==='renombrada'||f.tipo==='descartadaRen'):M.filtro==='desc'?f.tipo.startsWith('descartada'):f.tipo===M.filtro))&&(!q||norm(f.sis+' '+f.grafo+' '+f.nombre).includes(q)));
+  const grupos=[];vis.forEach(f=>{let g=grupos.find(x=>x.grafo===f.grafo);if(!g)grupos.push(g={grafo:f.grafo,sis:f.sis,sisNuevo:f.sisNuevo,filas:[]});g.filas.push(f)});
+  const tag=f=>({abierta:'<span class="chip e-Validada">Abierta</span>',renombrada:`<span class="chip e-Observada">⚠ Renombrada en SAP</span>`,nueva:'<span class="chip e-Enviada">Nueva</span>',descartada:'<span class="chip e-Anulada">No seleccionada antes</span>',descartadaRen:'<span class="chip e-Observada">⚠ No seleccionada antes · renombrada</span>'})[f.tipo]+(f.libre?' <span class="chip">Libre</span>':'');
+  const btnF=(v,l,n)=>`<button class="btn s ${M.filtro===v?'p':''}" data-act="sapFiltro" data-v="${v}">${l}${n!=null?` (${n})`:''}</button>`;
+  return `<h2>Actividades desde SAP · lista de chequeo</h2>
+  <p class="small muted" style="margin-top:-8px">Archivo <b>${esc(M.archivo)}</b>${M.X.proyecto?` · proyecto SAP <span class="mono">${esc(M.X.proyecto)}</span>`:''} · ${M.X.grafos.length} grafo(s) · ${F.length} operación(es). Operación 0010 = Pos. 1, 0020 = Pos. 2…</p>
+  <div class="grid g2" style="margin-bottom:8px"><div><label>Embarcación</label><select data-ch="sapEmb"><option value="">— Nueva embarcación —</option>${S.embarcaciones.slice().sort((a,b)=>a.nombre.localeCompare(b.nombre)).map(x=>`<option value="${esc(x.id)}" ${x.id===M.embId?'selected':''}>${esc(x.nombre)}${x.sap&&x.sap.proyecto?' · '+esc(x.sap.proyecto):''}</option>`).join('')}</select></div>
+   ${e?(e.sap&&e.sap.proyecto&&M.X.proyecto&&e.sap.proyecto!==M.X.proyecto?`<div class="bad small" style="align-self:end">⚠ Esta embarcación tiene el proyecto SAP <b>${esc(e.sap.proyecto)}</b> y el archivo es de <b>${esc(M.X.proyecto)}</b>. Verifique que sea la embarcación correcta.</div>`:`<div class="small muted" style="align-self:end">${e.sap&&e.sap.carga?`Última carga SAP: ${esc(fdt(e.sap.carga.fecha))} por ${esc(e.sap.carga.por||'')}`:'Primera carga desde SAP para esta embarcación.'}</div>`)
+   :`<div><label>Nombre de la nueva embarcación</label><input data-b="modal.nuevoNombre" value="${esc(M.nuevoNombre)}" placeholder="Ej. EP TASA 210"></div>`}</div>
+  ${nRen?`<div class="warn" style="margin-bottom:8px">⚠ <b>${nRen} actividad(es) cambiaron de nombre en SAP</b> (mismo grafo y Pos.). Revíselas en el filtro <b>Renombradas</b>. Si la actualiza, el Reservatron comparará con el nombre nuevo.</div>`:''}
+  ${P.faltan.length?`<details style="margin-bottom:8px"><summary class="small"><b>${P.faltan.length} actividad(es) de la app ya no figuran en este export</b> (no se eliminan)</summary><div class="small muted" style="max-height:110px;overflow:auto;padding-left:14px">${P.faltan.map(esc).join('<br>')}</div></details>`:''}
+  <div class="row" style="gap:6px;margin-bottom:6px">${btnF('','Todas',F.length)}${btnF('nueva','Nuevas',cnt('nueva'))}${btnF('ren','Renombradas',nRen)}${btnF('desc','No seleccionadas antes',cnt('descartada')+cnt('descartadaRen'))}${btnF('abierta','Ya abiertas',cnt('abierta'))}<input data-b="modal.q" data-rr="1" value="${esc(M.q)}" placeholder="Buscar sistema, grafo o actividad" style="max-width:260px;margin-left:auto"></div>
+  <div class="scroll" style="max-height:48vh;overflow:auto"><table class="rs"><thead><tr><th style="width:34px"></th><th>Pos.</th><th>Op.</th><th>Actividad</th><th>Estado</th></tr></thead><tbody>
+  ${grupos.map(g=>{const ab=g.filas.filter(f=>f.tipo!=='abierta'&&f.tipo!=='renombrada'),todas=ab.length&&ab.every(f=>P.sel[f.k]);return `<tr style="background:var(--bg2,#eef2f7)"><td>${ab.length?`<input type="checkbox" style="width:auto" data-ch="sapGrupo" data-g="${esc(g.grafo)}" ${todas?'checked':''} title="Marcar / desmarcar todo el grafo">`:''}</td><td colspan="4"><b>${esc(g.sis)}</b> · grafo <span class="mono">${esc(g.grafo)}</span>${g.sisNuevo?' <span class="chip e-Enviada">sistema nuevo</span>':''}</td></tr>
+   ${g.filas.map(f=>{const fija=f.tipo==='abierta'||f.tipo==='renombrada';return `<tr><td>${fija?'<span title="Ya está abierta en la app">✔</span>':`<input type="checkbox" style="width:auto" data-ch="sapSel" data-k="${esc(f.k)}" ${P.sel[f.k]?'checked':''}>`}</td><td class="mono" data-l="Pos.">${esc(f.pos)}</td><td class="mono small muted" data-l="Op.">${esc(f.op)}</td>
+    <td data-l="Actividad">${esc(f.nombre)}${(f.tipo==='renombrada'||f.tipo==='descartadaRen')?`<div class="small" style="color:#a15c00">antes: “${esc(f.antes)}”</div>`:''}${f.tipo==='renombrada'?`<label class="small" style="display:flex;gap:6px;align-items:center;margin:2px 0 0;font-weight:500"><input type="checkbox" style="width:auto" data-ch="sapUpd" data-k="${esc(f.k)}" ${P.upd[f.k]?'checked':''}> Actualizar al nombre de SAP${f.uso?` <b style="color:var(--bad)">· ${f.uso} solicitud(es) en curso usan esta actividad</b>`:''}</label>`:''}</td><td data-l="Estado">${tag(f)}</td></tr>`}).join('')}`}).join('')||'<tr><td colspan="5" class="muted">Sin resultados con este filtro.</td></tr>'}
+  </tbody></table></div>
+  <p class="small muted" style="margin:8px 0 0">Las actividades que deje <b>sin marcar</b> se recuerdan como “no seleccionadas” y no se volverán a proponer como nuevas. Nada se elimina de la app.</p>
+  <div class="mfoot"><button class="btn" data-act="closeM">Cancelar</button><button class="btn p" data-act="sapOK" ${!e&&!String(M.nuevoNombre||'').trim()?'disabled':''}>Guardar (${nSel} por abrir${nRen?` · ${F.filter(f=>f.tipo==='renombrada'&&P.upd[f.k]).length} renombre(s)`:''})</button></div>`}
+async function guardarSAP(M){const P=M.plan,X=M.X;let e=M.embId?clone(S.embarcaciones.find(x=>x.id===M.embId)):null;
+  if(!e){const nom=String(M.nuevoNombre||'').trim().toUpperCase();if(!nom){toast('Escriba el nombre de la embarcación.','bad');return false}
+    if(S.embarcaciones.some(x=>norm(x.nombre)===norm(nom))){toast('Ya existe una embarcación con ese nombre: elíjala en la lista.','bad');return false}
+    e={id:newId('embarcaciones'),nombre:nom,estado:'Activo',contactos:[],sistemas:[]}}
+  e.sistemas=e.sistemas||[];const sap=e.sap=e.sap||{};sap.descartadas=sap.descartadas||{};if(X.proyecto)sap.proyecto=X.proyecto;
+  let nA=0,nR=0,nD=0;
+  P.filas.forEach(f=>{let si=e.sistemas.find(x=>String(x.grafo||'').trim()===f.grafo);
+    if(f.tipo==='renombrada'){if(P.upd[f.k]&&si){const a=si.actividades.find(x=>posKey(x.pos)===posKey(f.pos));if(a){a.nombre=f.nombre;nR++}}return}
+    if(f.tipo==='abierta')return;
+    if(P.sel[f.k]){if(!si){si=e.sistemas.find(x=>!x.grafo&&norm(x.nombre)===norm(f.sis));if(si)si.grafo=f.grafo;else e.sistemas.push(si={nombre:f.sis,grafo:f.grafo,actividades:[]})}
+      si.actividades=si.actividades||[];si.actividades.push({pos:f.pos,nombre:f.nombre});si.actividades.sort((a,b)=>(+a.pos||0)-(+b.pos||0));delete sap.descartadas[f.k];nA++}
+    else{sap.descartadas[f.k]=f.nombre;nD++}});
+  sap.carga={fecha:nowISO(),por:S.cuenta,archivo:M.archivo};e.ultimaCarga={fecha:nowISO(),por:S.cuenta,archivo:M.archivo};
+  const b=clone(e);delete b.id;await setDoc('embarcaciones/'+e.id,b);
+  toast(`${e.nombre}: ${nA} actividad(es) abiertas${nR?`, ${nR} renombrada(s)`:''}${nD?`, ${nD} no seleccionada(s) recordadas`:''}.`);return true}
 function mImpEmb(M){const r=M.plan.res;const lst=(t,l,c)=>l.length?`<details ${l.length<=8?'open':''} style="margin-top:8px"><summary><b>${t} (${l.length})</b></summary><div class="small" style="max-height:160px;overflow:auto;padding:4px 0 0 14px;color:${c||'inherit'}">${l.map(x=>esc(x)).join('<br>')}</div></details>`:'';
   const cambios=r.nuevasEmb.length+r.nuevosSis.length+r.nuevasAct.length+(M.updGrafo?r.difGrafo.length:0)+(M.updNombre?r.difNombre.length:0);
   return `<h2>Carga de actividades y grafos</h2><p class="small muted" style="margin-top:-8px">Archivo <b>${esc(M.archivo)}</b> · ${M.plan.filas} fila(s) leídas. Solo se <b>agrega</b> lo nuevo; lo que ya existe se conserva y <b>no se elimina nada</b>.</p>
@@ -1495,7 +1558,7 @@ function retrasoCard(){if(!can('validar'))return '';const L=retrasadas();if(!L.l
 function periodoEmb(nombre){const e=embBy(nombre);return (e&&e.periodo)||''}
 
 /* ============ Lectura tolerante de columnas Reserva / Posición / Estado ============ */
-const BUILD='2026-11-30 11:10';
+const BUILD='2026-12-12 12:00';
 function colRes(r){for(const k in r){if(k.includes('reserva')&&!/fecha|estado|tipo|clase/.test(k)&&String(r[k]).trim()!=='')return String(cell(r[k])).trim()}return ''}
 function colPosRes(r){for(const k of ['posicion','posicionreserva','posreserva','posres','itemreserva','posicionres'])if(r[k]!==undefined&&String(r[k]).trim()!=='')return String(cell(r[k])).trim();
   for(const k in r){if((k.startsWith('posicion')||(k.includes('pos')&&k.includes('res')))&&String(r[k]).trim()!=='')return String(cell(r[k])).trim()}return ''}
@@ -1506,7 +1569,7 @@ function modalHTML(){const M=S.modal;let body='';
   if(M.t==='calc')body=mCalc(M);else if(M.t==='ref')body=mRef(M);else if(M.t==='mat')body=mMat(M);else if(M.t==='emb')body=mEmb(M);
   else if(M.t==='reserva')body=mReserva(M);else if(M.t==='obs')body=mObs(M);else if(M.t==='emp')body=mEmp(M);else if(M.t==='user')body=mUser(M);else if(M.t==='plantSave')body=mPlantSave(M);else if(M.t==='plantEdit')body=mPlantEdit(M);else if(M.t==='nuevaDesde')body=mNuevaDesde(M);else if(M.t==='alerta')body=mAlerta(M);else if(M.t==='impLista')body=mImpLista(M);else if(M.t==='novedades')body=mNovedades(M);else if(M.t==='mejResp')body=mMejResp(M);else if(M.t==='avisoRes')body=mAvisoRes(M);else if(M.t==='bsu')body=mBSU(M);else if(M.t==='fotoRes')body=mFotoRes(M);else if(M.t==='avisoBSU')body=mAvisoBSU(M);else if(M.t==='impEmb')body=mImpEmb(M);else if(M.t==='tpl')body=mTpl(M);
   else if(M.t==='foto')body=`<h2>Foto referencial</h2>${M.src?`<img src="${esc(M.src)}" style="max-width:100%;border-radius:8px">`:'Cargando…'}<div class="mfoot"><button class="btn" data-act="closeM">Cerrar</button></div>`;
-  else if(M.t==='asignar')body=mAsignar(M);else if(M.t==='editItem')body=mEditItem(M);else if(M.t==='recarga')body=mRecarga(M);else if(M.t==='confirm')body=`<h2>${esc(M.title)}</h2><p>${esc(M.msg)}</p><div class="mfoot"><button class="btn" data-act="closeM">Cancelar</button><button class="btn ${M.danger?'d':'p'}" data-act="confirmOK">${esc(M.ok||'Aceptar')}</button></div>`;
+  else if(M.t==='asignar')body=mAsignar(M);else if(M.t==='editItem')body=mEditItem(M);else if(M.t==='recarga')body=mRecarga(M);else if(M.t==='sap')body=mSAP(M);else if(M.t==='confirm')body=`<h2>${esc(M.title)}</h2><p>${esc(M.msg)}</p><div class="mfoot"><button class="btn" data-act="closeM">Cancelar</button><button class="btn ${M.danger?'d':'p'}" data-act="confirmOK">${esc(M.ok||'Aceptar')}</button></div>`;
   else if(M.t==='info')body=`<h2>${esc(M.title)}</h2><div>${M.html}</div><div class="mfoot"><button class="btn p" data-act="closeM">Entendido</button></div>`;
   return `<div class="ov" data-act="ovClick"><div class="modal ${M.wide?'w':''}" data-stop="1">${body}</div></div>`}
 function calcOut(calc,vals){const vars={...calc.consts,N:1};const warns=[];
@@ -1712,6 +1775,8 @@ const ACT={
     const usos=(S.solicitudes||[]).filter(s=>!['Anulada'].includes(s.estado)&&(s.items||[]).some(i=>i.refId===m.id&&!i.codigo));
     S.modal={t:'confirm',title:'Eliminar referencial',msg:`¿Eliminar "${m.desc}" de los códigos por crear?`+(usos.length?` Aún figura sin código en ${usos.length} solicitud(es) (${usos.slice(0,4).map(s=>s.header&&s.header.proyecto||s.id).join(', ')}${usos.length>4?'…':''}); allí quedará como texto, sin pedido de código.`:''),ok:'Eliminar',danger:true,
       fn:async()=>{await delDoc('materiales/'+m.id);toast('Referencial eliminado.');render()}};render()},
+  sapFiltro(el){S.modal.filtro=el.dataset.v;render()},
+  async sapOK(){const M=S.modal;try{if(await guardarSAP(M)){S.modal=null;render()}}catch(e){toast('No se pudo guardar: '+(e.message||e),'bad')}},
   async recargaOK(){const M=S.modal;S.modal=null;render();try{await crearRecarga(M)}catch(e){toast('No se pudo generar la solicitud: '+(e.message||e),'bad')}render()},
   delItem(el){S.draft.items.splice(+el.dataset.i,1);S.dirty=true;render()},
   delItemQ(el){const i=+el.dataset.i,it=S.draft.items[i];if(!it)return;S.modal={t:'confirm',title:'Eliminar material',msg:`¿Quitar de la solicitud el material ${i+1}: ${it.codigo||'REFERENCIAL'} — ${it.desc} (${it.cantidad} ${it.um})?`,ok:'Eliminar',danger:true,
@@ -1827,7 +1892,8 @@ const ACT={
     const b={nombre:v.nombre.trim().toUpperCase(),estado:v.estado||'Activo',periodo:v.periodo||'',contactos:(v.contactos||[]).filter(c=>String(c.correo||'').trim()).map(c=>({cargo:c.cargo||'',nombre:String(c.nombre||'').trim(),correo:String(c.correo).trim(),alerta:c.alerta===undefined?c.cargo===CARGO_ALERTA:!!c.alerta})),sistemas:(v.sistemas||[]).filter(s=>s.nombre.trim()).map(s=>({nombre:s.nombre.trim().toUpperCase(),grafo:String(s.grafo||'').trim(),actividades:(s.actividades||[]).filter(a=>String(a.pos).trim()||a.nombre.trim()).map(a=>({pos:String(a.pos).trim(),nombre:a.nombre.trim()}))}))};
     S.modal=null;render();await setDoc('embarcaciones/'+id,b);toast('Embarcación guardada')},
   embDel(){const v=S.modal.v;S.modal={t:'confirm',title:'Eliminar embarcación',msg:`¿Eliminar ${v.nombre} con todos sus sistemas?`,ok:'Eliminar',danger:true,fn:()=>delDoc('embarcaciones/'+v.id)};render()},
-  async importEmb(){const f=await pickFile('.xlsx,.xls,.csv');if(!f)return;let rows;try{rows=await readXL(f)}catch(e){toast('No se pudo leer el archivo: '+e.message,'bad');return}
+  async importEmb(el){const f=await pickFile('.xlsx,.xls,.csv');if(!f)return;let rows;try{rows=await readXL(f)}catch(e){toast('No se pudo leer el archivo: '+e.message,'bad');return}
+    if(esExportSAP(rows)){abrirCargaSAP(rows,f.name,el&&el.dataset&&el.dataset.id);return}
     const plan=planEmb(rows);if(!plan.filas){toast('No se reconocieron columnas Embarcación / Sistema / Grafo / Pos. / Nombre de actividad.','bad');return}
     S.modal={t:'impEmb',wide:true,plan,archivo:f.name,updGrafo:false,updNombre:false};render()},
   async impEmbOK(){const M=S.modal,P=M.plan;const out=aplicarPlanEmb(P,M.updGrafo,M.updNombre);S.modal={t:'info',title:'Aplicando carga…',html:'Guardando cambios…'};render();
@@ -2027,6 +2093,10 @@ const CH={
   async estSap(el){const d=S.draft,i=+el.dataset.i,it=d.items[i],v=el.value;setEstSap(it,v);hist(d,`Código ${it.codigo}: ${v||'sin estado SAP'}`);
     if(d.items.every(x=>x.reserva||isBloq(x))&&d.items.some(x=>x.reserva)&&['Validada','Exportada'].includes(d.estado))d.estado='Reservada';
     await saveDraft(null);marcarCatalogo(it.codigo,v);toast(`${it.codigo}: ${v||'sin estado'}`);if(v==='Desbloqueado'&&!it.reserva)ofrecerRecarga(d.id,i)},
+  sapSel(el){S.modal.plan.sel[el.dataset.k]=el.checked;render()},
+  sapUpd(el){S.modal.plan.upd[el.dataset.k]=el.checked;render()},
+  sapGrupo(el){const P=S.modal.plan;P.filas.filter(f=>f.grafo===el.dataset.g&&f.tipo!=='abierta'&&f.tipo!=='renombrada'&&(el.checked?!f.libre:true)).forEach(f=>P.sel[f.k]=el.checked);render()},
+  sapEmb(el){const M=S.modal;M.embId=el.value;M.plan=planSAP(M.X,M.embId?S.embarcaciones.find(x=>x.id===M.embId):null);render()},
   recSel(el){S.modal.sel[+el.dataset.i]=el.checked;render()},
   async estSapL(el){const sid=el.dataset.sid,i=+el.dataset.i,v=el.value;const s0=S.solicitudes.find(x=>x.id===sid);const code=s0?s0.items[i].codigo:'';
     await guardarItemSol(sid,i,it=>setEstSap(it,v),`Código ${code}: ${v}`);marcarCatalogo(code,v);toast(`${code}: ${v}`);if(v==='Desbloqueado')ofrecerRecarga(sid,i)},
