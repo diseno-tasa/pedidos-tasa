@@ -81,6 +81,8 @@ DEF_CFG = {
                 'tiempo_max_exe_minutos': '60', 'operador_sap': '', 'espera_respuesta_minutos': '10',
                 'argumentos_exe': '--auto --operador {operador} --espera {espera}', 'reintentar_minutos': '60', 'procesar_desde': '', 'modo_prueba': 'no', 'zona_horaria': '-5'},
     'red': {'proxy': ''},
+    'actividades': {'actualizar': 'no', 'cada_minutos': '60', 'carpeta': r'%USERPROFILE%\OneDrive - Tecnológica de Alimentos S.A\Escritorio\Actividades',
+                    'sociedad': 'TA10', 'favorito': 'F00005', 'transaccion': '', 'disposicion_fila': '1'},
 }
 
 class Cfg:
@@ -136,6 +138,13 @@ class Cfg:
         self.prueba = prueba or si('proceso', 'modo_prueba')
         self.tz = timezone(timedelta(hours=float(g('proceso', 'zona_horaria') or -5)))
         self.proxy = g('red', 'proxy')
+        self.act_on = si('actividades', 'actualizar')
+        self.act_cada = max(10, int(float(g('actividades', 'cada_minutos') or 60)))
+        self.act_carpeta = os.path.expandvars(g('actividades', 'carpeta'))
+        self.act_sociedad = g('actividades', 'sociedad') or 'TA10'
+        self.act_favorito = g('actividades', 'favorito') or 'F00005'
+        self.act_tx = g('actividades', 'transaccion')
+        self.act_fila = int(float(g('actividades', 'disposicion_fila') or 1))
         self.alias = {}
         self.sis_norm = {norm(x) for x in self.sistemas}
         if cp.has_section('alias_proyectos'):
@@ -257,6 +266,151 @@ class FS:
             raise Conflicto(path)
         if r.status_code != 200: raise RuntimeError(f'Error guardando {path}: {r.status_code} {r.text[:300]}')
         return r.json().get('updateTime')
+
+# ───────────────────────── descarga de actividades desde SAP ─────────────────────────
+ARBOL_FAV = "wnd[0]/usr/cntlIMAGE_CONTAINER/shellcont/shell/shellcont[0]/shell"
+GRILLA_LAYOUT = "wnd[1]/usr/subSUB_CONFIGURATION:SAPLSALV_CUL_LAYOUT_CHOOSE:0500/cntlD500_CONTAINER/shellcont/shell"
+
+class DescargaSAP:
+    """Reproduce la grabación de SAP: favorito 'Utilitario de Proyectos' (F00005) → Sociedad + Proyecto → F8 →
+    Disposición (fila 1) → Exportar a hoja de cálculo (XLSX). Guarda <carpeta>/<embarcación>/<embarcación>.XLSX."""
+    def __init__(self, cfg):
+        import win32com.client  # solo en la PC del bot (pywin32)
+        self.w32 = win32com.client
+        self.c = cfg
+        app = win32com.client.GetObject('SAPGUI').GetScriptingEngine
+        if app.Children.Count == 0 or app.Children(0).Children.Count == 0:
+            raise RuntimeError('SAP no está abierto o no tiene sesión iniciada en esta PC.')
+        self.s = app.Children(0).Children(0)
+
+    def _esperar(self, pausa=0.3, max_seg=180):
+        time.sleep(pausa); t0 = time.time()
+        try:
+            while self.s.busy and time.time() - t0 < max_seg: time.sleep(0.2)
+        except Exception: pass
+
+    def _existe(self, ruta):
+        try: self.s.findById(ruta); return True
+        except Exception: return False
+
+    def _barra(self):
+        try:
+            sb = self.s.findById('wnd[0]/sbar'); return str(sb.messageType), str(sb.text)
+        except Exception: return '', ''
+
+    def _abrir_reporte(self):
+        s = self.s
+        s.findById('wnd[0]').maximize()
+        if self.c.act_tx:
+            s.findById('wnd[0]/tbar[0]/okcd').text = '/n' + self.c.act_tx; s.findById('wnd[0]').sendVKey(0); self._esperar(1.0); return
+        for _ in range(3):   # SMEN = SAP Easy Access (menú con Favoritos)
+            s.findById('wnd[0]/tbar[0]/okcd').text = '/nSMEN'; s.findById('wnd[0]').sendVKey(0); self._esperar(1.5)
+            if self._existe(ARBOL_FAV): break
+        if not self._existe(ARBOL_FAV):
+            raise RuntimeError('No se pudo abrir SAP Easy Access con los favoritos.')
+        arbol = s.findById(ARBOL_FAV)
+        arbol.selectedNode = self.c.act_favorito
+        arbol.doubleClickNode(self.c.act_favorito); self._esperar(1.5)
+
+    @staticmethod
+    def _cerrar_excel(ruta):
+        """SAP abre el Excel recién exportado: se cierra sin guardar para no acumular ventanas ni bloquear el archivo."""
+        try:
+            import win32com.client
+            win32com.client.GetObject(ruta).Close(False)
+        except Exception:
+            pass
+
+    def descargar(self, codigo, nombre):
+        s = self.s
+        base = re.sub(r'[\\/*?:"<>|]', '_', str(nombre or codigo)).strip().rstrip('.')
+        carpeta = os.path.join(self.c.act_carpeta, base); os.makedirs(carpeta, exist_ok=True)
+        archivo = f'{base}.XLSX'; destino = os.path.join(carpeta, archivo)
+        self._cerrar_excel(destino)
+        previo = os.path.getmtime(destino) if os.path.exists(destino) else None
+        self._abrir_reporte()
+        if not self._existe('wnd[0]/usr/ctxtS_PSPID-LOW'):
+            raise RuntimeError('No apareció la pantalla de selección del reporte (campo Proyecto).')
+        try: s.findById('wnd[0]/usr/ctxtPA_BUKRS').text = self.c.act_sociedad
+        except Exception: pass
+        s.findById('wnd[0]/usr/ctxtS_PSPID-LOW').text = codigo
+        s.findById('wnd[0]/tbar[1]/btn[8]').press(); self._esperar(2.0, 300)
+        tipo, txt = self._barra()
+        if tipo in ('E', 'A'): raise RuntimeError(f'SAP: {txt}')
+        try:
+            s.findById('wnd[0]/tbar[1]/btn[33]').press(); self._esperar(0.8)
+            g = s.findById(GRILLA_LAYOUT); g.setCurrentCell(self.c.act_fila, 'TEXT'); g.selectedRows = str(self.c.act_fila); g.clickCurrentCell(); self._esperar(1.0)
+        except Exception as e:
+            log.warning(f'Actividades {codigo}: no se pudo elegir la disposición ({e}); se exporta con las columnas actuales.')
+            try: s.findById('wnd[1]/tbar[0]/btn[12]').press()
+            except Exception: pass
+        s.findById('wnd[0]/tbar[1]/btn[43]').press(); self._esperar(1.0)
+        if not self._existe('wnd[1]/usr/ctxtDY_PATH'):
+            try: s.findById('wnd[1]/tbar[0]/btn[0]').press(); self._esperar(1.0)
+            except Exception: pass
+        if not self._existe('wnd[1]/usr/ctxtDY_PATH'):
+            raise RuntimeError('No apareció la ventana de carpeta / nombre de archivo del export.')
+        s.findById('wnd[1]/usr/ctxtDY_PATH').text = carpeta
+        s.findById('wnd[1]/usr/ctxtDY_FILENAME').text = archivo
+        if previo is not None:
+            try: s.findById('wnd[1]/tbar[0]/btn[11]').press()      # Reemplazar
+            except Exception: s.findById('wnd[1]').sendVKey(0)
+        else:
+            s.findById('wnd[1]').sendVKey(0)                           # Generar
+        self._esperar(1.0)
+        for b in ('wnd[2]/usr/btnSPOP-OPTION1', 'wnd[2]/tbar[0]/btn[0]', 'wnd[1]/tbar[0]/btn[11]'):
+            if self._existe(b):
+                try: s.findById(b).press(); self._esperar(1.0)
+                except Exception: pass
+        t0, tam = time.time(), -1
+        while time.time() - t0 < 90:
+            if os.path.exists(destino) and (previo is None or os.path.getmtime(destino) > previo):
+                t = os.path.getsize(destino)
+                if t > 0 and t == tam: break
+                tam = t
+            time.sleep(1)
+        else:
+            raise RuntimeError(f'SAP no generó el archivo {destino}')
+        time.sleep(2)
+        grafos, proyecto = leer_export_actividades(destino)
+        self._cerrar_excel(destino)
+        try:   # volver al menú para dejar SAP como estaba
+            s.findById('wnd[0]/tbar[0]/okcd').text = '/nSMEN'; s.findById('wnd[0]').sendVKey(0)
+        except Exception: pass
+        return destino, grafos, proyecto
+
+def leer_export_actividades(ruta):
+    """Lee el export (Proyecto, Elem.PEP, Grafo, Descripción Grafo, Operación, Descripción Operación) → grafos con sus operaciones.
+    Se lee una copia porque SAP deja el archivo abierto en Excel."""
+    import shutil, tempfile
+    tmp = os.path.join(tempfile.gettempdir(), f'act_{os.getpid()}_{int(time.time())}.xlsx')
+    shutil.copy2(ruta, tmp)
+    try:
+        wb = openpyxl.load_workbook(tmp, read_only=True, data_only=True); ws = wb.worksheets[0]
+        filas = [list(r) for r in ws.iter_rows(values_only=True)]; wb.close()
+    finally:
+        try: os.remove(tmp)
+        except Exception: pass
+    if not filas: return [], ''
+    cab = [norm(c).replace(' ', '').replace('.', '') for c in filas[0]]
+    ix = lambda *n: next((i for i, c in enumerate(cab) if c in n), None)
+    ig, idg, io, ido, ip = ix('grafo'), ix('descripciongrafo'), ix('operacion'), ix('descripcionoperacion', 'descripcionoper'), ix('proyecto')
+    if ig is None or io is None:
+        raise RuntimeError(f'El Excel no tiene las columnas Grafo / Operación (columnas: {filas[0]})')
+    G, proyecto = {}, ''
+    for r in filas[1:]:
+        g = codigo(r[ig]) if ig < len(r) else ''
+        op = str(r[io] or '').strip() if io < len(r) else ''
+        if not g or not op: continue
+        if ip is not None and r[ip] and not proyecto: proyecto = str(r[ip]).strip()
+        t = re.sub(r'\.0+$', '', op)
+        pos = (str(int(t) // 10) if int(t) >= 10 and int(t) % 10 == 0 else str(int(t))) if t.isdigit() else t
+        gr = G.setdefault(g, {'grafo': g, 'desc': str(r[idg] or '').strip().upper() if idg is not None else '', 'ops': []})
+        if not any(o['pos'] == pos for o in gr['ops']):
+            gr['ops'].append({'op': t.zfill(4) if t.isdigit() else t, 'pos': pos, 'nombre': str(r[ido] or '').strip() if ido is not None else ''})
+    out = sorted(G.values(), key=lambda x: (x['desc'], x['grafo']))
+    for gr in out: gr['ops'].sort(key=lambda o: int(o['pos']) if o['pos'].isdigit() else 9999)
+    return out, proyecto
 
 # ───────────────────────── reglas de la app (port de index.html) ─────────────────────────
 EN_CURSO = ['Enviada', 'Validada', 'Exportada']
@@ -765,6 +919,44 @@ class Bot:
         return n
 
     # ── estado en la app ──
+    def actualizar_actividades(self, D, forzar=False):
+        """Cada N minutos descarga de SAP las actividades de cada embarcación con código de proyecto y las deja en la app
+        (colección sapActividades). La app compara y avisa al administrador las nuevas o renombradas para revisar."""
+        if not self.c.act_on: return 0
+        ult = parse_iso(self.st.get('act_ultima'))
+        if not forzar and ult and (datetime.now(timezone.utc) - ult).total_seconds() < self.c.act_cada * 60: return 0
+        embs = [e for e in D.emb if str(e.get('estado') or 'Activo') != 'Cerrado'
+                and str(e.get('codigoSap') or (e.get('sap') or {}).get('proyecto') or '').strip()]
+        if not embs:
+            self.st['act_ultima'] = now_iso(); return 0
+        self.estado_app('trabajando', f'Descargando actividades de SAP ({len(embs)} proyecto(s))…')
+        try:
+            sap = DescargaSAP(self.c)
+        except Exception as e:
+            self.alerta(f'Actividades SAP: no se pudo conectar a SAP ({e}). Se reintenta en el próximo ciclo.'); return 0
+        n = 0
+        for e in embs:
+            cod = str(e.get('codigoSap') or (e.get('sap') or {}).get('proyecto')).strip().upper()
+            try:
+                destino, grafos, proyecto = sap.descargar(cod, e.get('nombre'))
+                nops = sum(len(g['ops']) for g in grafos)
+                previo = self.fs.leer(f"sapActividades/{e['id']}") or {}
+                if json.dumps(previo.get('grafos') or [], sort_keys=True) == json.dumps(grafos, sort_keys=True):
+                    log.info(f"Actividades {e.get('nombre')} ({cod}): sin cambios en SAP ({len(grafos)} grafos, {nops} operaciones).")
+                    if not self.c.prueba:
+                        self.fs.escribir(f"sapActividades/{e['id']}", {'revisado': now_iso()}, campos=['revisado'])
+                else:
+                    log.info(f"Actividades {e.get('nombre')} ({cod}): {len(grafos)} grafos, {nops} operaciones → enviadas a la app para revisión.")
+                    if not self.c.prueba:
+                        self.fs.escribir(f"sapActividades/{e['id']}", {'proyecto': proyecto or cod, 'embarcacion': e.get('nombre'), 'fecha': now_iso(),
+                                                                        'revisado': now_iso(), 'archivo': os.path.basename(destino), 'grafos': grafos, 'nOps': nops})
+                n += 1
+            except Exception as ex:
+                self.alerta(f"Actividades {e.get('nombre')} ({cod}): {ex}")
+                log.debug(traceback.format_exc())
+        self.st['act_ultima'] = now_iso()
+        return n
+
     def estado_app(self, fase, detalle=''):
         if self.c.prueba: return
         data = {'version': VERSION, 'pc': self.pc, 'usuarioWindows': self.win_user, 'ultimoContacto': now_iso(),
@@ -807,6 +999,10 @@ class Bot:
                 self.ejecutar(carp, K)
                 if carp: D = Datos(self.fs)
             nres = self.leer_reservados(D, K) if self.c.leer_res else 0
+            try:
+                self.actualizar_actividades(D, forzar=getattr(self, '_forzar_act', False))
+            finally:
+                self._forzar_act = False
             pend = []
             for sdir in K.carpetas_sistema():
                 sd = K.subdir(sdir, self.c.sub_sol)
@@ -836,6 +1032,7 @@ class Bot:
             while time.time() < fin:
                 time.sleep(30)
                 if self.orden_pendiente():
+                    self._forzar_act = True   # "Ejecutar ahora" también descarga las actividades de SAP
                     self.ciclo(forzar_exe=True); fin = time.time() + self.c.intervalo * 60
                 if time.time() - ult_hb > 300:
                     self.estado_app('esperando', ''); ult_hb = time.time()
@@ -887,6 +1084,7 @@ def main():
     ap.add_argument('--una-vez', action='store_true', help='Un solo ciclo y termina')
     ap.add_argument('--prueba', action='store_true', help='No escribe en la app ni en carpetas, no ejecuta el .exe')
     ap.add_argument('--diagnostico', action='store_true', help='Lista las solicitudes que ve el bot y las carpetas que encuentra')
+    ap.add_argument('--actividades', action='store_true', help='Solo descarga ahora las actividades de SAP de todas las embarcaciones con código y termina')
     a = ap.parse_args()
     logging.basicConfig(level=logging.INFO, format='%(asctime)s %(levelname)-7s %(message)s', datefmt='%Y-%m-%d %H:%M:%S',
                         handlers=[logging.StreamHandler(sys.stdout),
@@ -895,6 +1093,11 @@ def main():
         cfg = Cfg(a.config, prueba=a.prueba or a.diagnostico)
         if a.diagnostico:
             diagnostico(cfg); return
+        if a.actividades:
+            cfg.act_on = True
+            b = Bot(cfg); n = b.actualizar_actividades(Datos(b.fs), forzar=True)
+            if not cfg.prueba: b.guardar_estado()
+            log.info(f'Descarga de actividades terminada: {n} proyecto(s).'); return
         Bot(cfg).correr(una_vez=a.una_vez)
     except KeyboardInterrupt:
         log.info('Bot detenido por el usuario.')

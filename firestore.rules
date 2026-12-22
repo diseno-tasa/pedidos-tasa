@@ -61,6 +61,11 @@ service cloud.firestore {
       allow write: if perm('editar_emb');
     }
     // Bot de reservas: estado publicado por el bot (usuario con rol Planificador) y orden "Ejecutar ahora"
+    // Actividades descargadas de SAP por el bot (una por embarcación). La app avisa las nuevas al administrador.
+    match /sapActividades/{id} {
+      allow read: if active();
+      allow write: if perm('validar');
+    }
     match /botEstado/{id} {
       allow read: if active();
       allow write: if perm('validar');

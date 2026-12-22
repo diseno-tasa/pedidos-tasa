@@ -68,3 +68,19 @@ zona_horaria = -5
 [red]
 ; Solo si la red de la empresa usa proxy, ej.: http://proxy.tasa.com.pe:8080
 proxy =
+
+[actividades]
+; si = el bot descarga de SAP las actividades de cada embarcación que tenga "Código de proyecto SAP" en la app
+; (ej. TASA 36 → G.P/0004) y la app avisa al administrador las nuevas o renombradas para revisar.
+; Requiere SAP abierto y con sesión iniciada en esta PC (igual que el Reservatron).
+actualizar = no
+; Cada cuántos minutos descarga
+cada_minutos = 60
+; Carpeta donde deja los Excel: <carpeta>\<embarcación>\<embarcación>.XLSX
+carpeta = %USERPROFILE%\OneDrive - Tecnológica de Alimentos S.A\Escritorio\Actividades
+sociedad = TA10
+; Favorito del menú SAP que abre el reporte ("Utilitario de Proyectos") o, si prefiere, el código de transacción
+favorito = F00005
+transaccion =
+; Fila de la disposición (variante de columnas) a elegir
+disposicion_fila = 1
