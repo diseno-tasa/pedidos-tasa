@@ -82,7 +82,7 @@ DEF_CFG = {
                 'argumentos_exe': '--auto --operador {operador} --espera {espera}', 'reintentar_minutos': '60', 'procesar_desde': '', 'modo_prueba': 'no', 'zona_horaria': '-5'},
     'red': {'proxy': ''},
     'actividades': {'actualizar': 'no', 'cada_minutos': '60', 'carpeta': r'%USERPROFILE%\OneDrive - Tecnológica de Alimentos S.A\Escritorio\Actividades',
-                    'sociedad': 'TA10', 'favorito': 'F00005', 'transaccion': '', 'disposicion_fila': '1'},
+                    'sociedad': 'TA10', 'favorito': 'F00005', 'transaccion': '', 'disposicion_fila': '1', 'ventanas': '3'},
 }
 
 class Cfg:
@@ -145,6 +145,7 @@ class Cfg:
         self.act_favorito = g('actividades', 'favorito') or 'F00005'
         self.act_tx = g('actividades', 'transaccion')
         self.act_fila = int(float(g('actividades', 'disposicion_fila') or 1))
+        self.act_ventanas = max(1, min(5, int(float(g('actividades', 'ventanas') or 3))))
         self.alias = {}
         self.sis_norm = {norm(x) for x in self.sistemas}
         if cp.has_section('alias_proyectos'):
@@ -274,14 +275,39 @@ GRILLA_LAYOUT = "wnd[1]/usr/subSUB_CONFIGURATION:SAPLSALV_CUL_LAYOUT_CHOOSE:0500
 class DescargaSAP:
     """Reproduce la grabación de SAP: favorito 'Utilitario de Proyectos' (F00005) → Sociedad + Proyecto → F8 →
     Disposición (fila 1) → Exportar a hoja de cálculo (XLSX). Guarda <carpeta>/<embarcación>/<embarcación>.XLSX."""
-    def __init__(self, cfg):
+    def __init__(self, cfg, sid=None):
         import win32com.client  # solo en la PC del bot (pywin32)
         self.w32 = win32com.client
         self.c = cfg
         app = win32com.client.GetObject('SAPGUI').GetScriptingEngine
         if app.Children.Count == 0 or app.Children(0).Children.Count == 0:
             raise RuntimeError('SAP no está abierto o no tiene sesión iniciada en esta PC.')
-        self.s = app.Children(0).Children(0)
+        self.s = app.findById(sid) if sid else app.Children(0).Children(0)
+        self.sid = str(self.s.Id)
+
+    def abrir_ventana(self):
+        """Abre una ventana (sesión) adicional de SAP y devuelve su Id. SAP no siempre usa el número siguiente."""
+        con = self.s.Parent
+        antes = {con.Children(i).Id for i in range(con.Children.Count)}
+        if con.Children.Count >= 6: raise RuntimeError('SAP ya tiene 6 ventanas abiertas')
+        self.s.createSession(); t0 = time.time()
+        while time.time() - t0 < 25:
+            time.sleep(0.5)
+            try:
+                nuevas = [con.Children(i) for i in range(con.Children.Count) if con.Children(i).Id not in antes]
+                if nuevas and not nuevas[0].busy:
+                    time.sleep(0.8); return str(nuevas[0].Id)
+            except Exception: pass
+        raise RuntimeError('SAP no abrió la ventana nueva a tiempo')
+
+    def cerrar_ventana(self):
+        """Cierra esta ventana si es adicional (nunca la principal)."""
+        if self.sid.endswith('ses[0]'): return
+        try:
+            self.s.findById('wnd[0]/tbar[0]/okcd').text = '/n'; self.s.findById('wnd[0]').sendVKey(0); self._esperar(0.5)
+        except Exception: pass
+        try: self.s.Parent.CloseSession(self.sid)
+        except Exception: pass
 
     def _esperar(self, pausa=0.3, max_seg=180):
         time.sleep(pausa); t0 = time.time()
@@ -341,13 +367,27 @@ class DescargaSAP:
             if self._existe(ARBOL_FAV): return
 
     @staticmethod
-    def _cerrar_excel(ruta):
-        """SAP abre el Excel recién exportado: se cierra sin guardar para no acumular ventanas ni bloquear el archivo."""
-        try:
-            import win32com.client
-            win32com.client.GetObject(ruta).Close(False)
-        except Exception:
-            pass
+    def _cerrar_excel(ruta, esperar_seg=0):
+        """SAP abre en Excel el archivo recién exportado (unos segundos después de guardarlo). Se espera a que
+        aparezca y se cierra SOLO ese libro, sin guardar; los demás libros abiertos no se tocan."""
+        import win32com.client
+        nombre = os.path.basename(ruta).lower(); t0 = time.time(); cerrado = False
+        while True:
+            try:
+                xl = win32com.client.GetActiveObject('Excel.Application')
+                for i in range(xl.Workbooks.Count, 0, -1):
+                    wb = xl.Workbooks(i)
+                    if os.path.basename(str(wb.FullName)).lower() == nombre or str(wb.Name).lower() == nombre:
+                        wb.Close(False); cerrado = True
+                if cerrado:
+                    try:
+                        if xl.Workbooks.Count == 0: xl.Quit()   # Excel quedó vacío: lo abrió SAP, se cierra
+                    except Exception: pass
+                    return True
+            except Exception:
+                pass
+            if time.time() - t0 >= esperar_seg: return cerrado
+            time.sleep(1)
 
     def descargar(self, codigo, nombre):
         s = self.s
@@ -401,7 +441,7 @@ class DescargaSAP:
             raise RuntimeError(f'SAP no generó el archivo {destino}')
         time.sleep(2)
         grafos, proyecto = leer_export_actividades(destino)
-        self._cerrar_excel(destino)
+        self._cerrar_excel(destino, esperar_seg=20)
         try:   # volver al menú para dejar SAP como estaba
             s.findById('wnd[0]/tbar[0]/okcd').text = '/n'; s.findById('wnd[0]').sendVKey(0)
         except Exception: pass
@@ -959,14 +999,51 @@ class Bot:
             self.st['act_ultima'] = now_iso(); return 0
         self.estado_app('trabajando', f'Descargando actividades de SAP ({len(embs)} proyecto(s))…')
         try:
-            sap = DescargaSAP(self.c)
+            principal = DescargaSAP(self.c)
         except Exception as e:
             self.alerta(f'Actividades SAP: no se pudo conectar a SAP ({e}). Se reintenta en el próximo ciclo.'); return 0
-        n = 0
-        for e in embs:
-            cod = str(e.get('codigoSap') or (e.get('sap') or {}).get('proyecto')).strip().upper()
+        import threading, pythoncom
+        nv = min(self.c.act_ventanas, len(embs))
+        ventanas = [None]                                   # None = la ventana principal
+        for _ in range(nv - 1):
+            try: ventanas.append(principal.abrir_ventana())
+            except Exception as ex:
+                log.warning(f'Actividades: no se pudo abrir otra ventana de SAP ({ex}); se sigue con {len(ventanas)}.'); break
+        if len(ventanas) > 1:
+            log.info(f'Actividades: {len(embs)} proyecto(s) en {len(ventanas)} ventanas de SAP en paralelo.')
+        cola, lock, resultados = list(embs), threading.Lock(), []
+
+        def trabajador(sid):
+            pythoncom.CoInitialize()
             try:
-                destino, grafos, proyecto = sap.descargar(cod, e.get('nombre'))
+                d = DescargaSAP(self.c, sid)
+                while True:
+                    with lock:
+                        if not cola: break
+                        e = cola.pop(0)
+                    cod = str(e.get('codigoSap') or (e.get('sap') or {}).get('proyecto')).strip().upper()
+                    try:
+                        destino, grafos, proyecto = d.descargar(cod, e.get('nombre'))
+                        resultados.append((e, cod, destino, grafos, proyecto, None))
+                    except Exception as ex:
+                        resultados.append((e, cod, None, None, None, ex)); log.debug(traceback.format_exc())
+                d.cerrar_ventana()
+            except Exception as ex:
+                log.warning(f'Actividades: error en la ventana {sid or "principal"}: {ex}')
+            finally:
+                pythoncom.CoUninitialize()
+
+        if len(ventanas) == 1:
+            trabajador(None)
+        else:
+            hilos = [threading.Thread(target=trabajador, args=(sid,), daemon=True) for sid in ventanas]
+            for h in hilos: h.start(); time.sleep(1.5)
+            for h in hilos: h.join()
+        n = 0
+        for e, cod, destino, grafos, proyecto, ex in resultados:
+            if ex is not None:
+                self.alerta(f"Actividades {e.get('nombre')} ({cod}): {ex}"); continue
+            try:
                 nops = sum(len(g['ops']) for g in grafos)
                 previo = self.fs.leer(f"sapActividades/{e['id']}") or {}
                 if json.dumps(previo.get('grafos') or [], sort_keys=True) == json.dumps(grafos, sort_keys=True):
@@ -979,9 +1056,8 @@ class Bot:
                         self.fs.escribir(f"sapActividades/{e['id']}", {'proyecto': proyecto or cod, 'embarcacion': e.get('nombre'), 'fecha': now_iso(),
                                                                         'revisado': now_iso(), 'archivo': os.path.basename(destino), 'grafos': grafos, 'nOps': nops})
                 n += 1
-            except Exception as ex:
-                self.alerta(f"Actividades {e.get('nombre')} ({cod}): {ex}")
-                log.debug(traceback.format_exc())
+            except Exception as ex2:
+                self.alerta(f"Actividades {e.get('nombre')} ({cod}): {ex2}")
         self.st['act_ultima'] = now_iso()
         return n
 

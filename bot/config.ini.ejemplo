@@ -84,3 +84,5 @@ favorito = F00005
 transaccion =
 ; Fila de la disposición (variante de columnas) a elegir
 disposicion_fila = 1
+; Ventanas de SAP en paralelo para descargar varios proyectos a la vez (1 a 5)
+ventanas = 3
