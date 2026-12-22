@@ -303,14 +303,42 @@ class DescargaSAP:
         s.findById('wnd[0]').maximize()
         if self.c.act_tx:
             s.findById('wnd[0]/tbar[0]/okcd').text = '/n' + self.c.act_tx; s.findById('wnd[0]').sendVKey(0); self._esperar(1.0); return
-        for _ in range(3):   # SMEN = SAP Easy Access (menú con Favoritos)
-            s.findById('wnd[0]/tbar[0]/okcd').text = '/nSMEN'; s.findById('wnd[0]').sendVKey(0); self._esperar(1.5)
-            if self._existe(ARBOL_FAV): break
+        self._ir_easy_access()
         if not self._existe(ARBOL_FAV):
             raise RuntimeError('No se pudo abrir SAP Easy Access con los favoritos.')
         arbol = s.findById(ARBOL_FAV)
         arbol.selectedNode = self.c.act_favorito
         arbol.doubleClickNode(self.c.act_favorito); self._esperar(1.5)
+
+    def _boton_easy_access(self, obj=None, prof=0):
+        """Busca en la pantalla el botón "Iniciar SAP Easy Access" (sin depender de su Id)."""
+        try:
+            obj = obj or self.s.findById('wnd[0]/usr')
+            for i in range(obj.Children.Count):
+                c = obj.Children(i)
+                if 'Button' in str(c.Type) and 'easy access' in str(getattr(c, 'Text', '')).lower():
+                    return c
+                if prof < 3 and getattr(c, 'ContainerType', False):
+                    r = self._boton_easy_access(c, prof + 1)
+                    if r: return r
+        except Exception:
+            pass
+        return None
+
+    def _ir_easy_access(self):
+        """Llega al menú SAP Easy Access (con Favoritos) como lo haría una persona:
+        /n → si no aparece el menú, botón "Iniciar SAP Easy Access" → solo como último recurso, la transacción SMEN."""
+        s = self.s
+        s.findById('wnd[0]/tbar[0]/okcd').text = '/n'; s.findById('wnd[0]').sendVKey(0); self._esperar(1.0)
+        if self._existe(ARBOL_FAV): return
+        b = self._boton_easy_access()
+        if b is not None:
+            try: b.press(); self._esperar(1.5)
+            except Exception: pass
+            if self._existe(ARBOL_FAV): return
+        for _ in range(2):
+            s.findById('wnd[0]/tbar[0]/okcd').text = '/nSMEN'; s.findById('wnd[0]').sendVKey(0); self._esperar(1.5)
+            if self._existe(ARBOL_FAV): return
 
     @staticmethod
     def _cerrar_excel(ruta):
@@ -375,7 +403,7 @@ class DescargaSAP:
         grafos, proyecto = leer_export_actividades(destino)
         self._cerrar_excel(destino)
         try:   # volver al menú para dejar SAP como estaba
-            s.findById('wnd[0]/tbar[0]/okcd').text = '/nSMEN'; s.findById('wnd[0]').sendVKey(0)
+            s.findById('wnd[0]/tbar[0]/okcd').text = '/n'; s.findById('wnd[0]').sendVKey(0)
         except Exception: pass
         return destino, grafos, proyecto
 
