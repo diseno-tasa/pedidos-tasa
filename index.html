@@ -1578,7 +1578,7 @@ function retrasoCard(){if(!can('validar'))return '';const L=retrasadas();if(!L.l
 function periodoEmb(nombre){const e=embBy(nombre);return (e&&e.periodo)||''}
 
 /* ============ Lectura tolerante de columnas Reserva / Posición / Estado ============ */
-const BUILD='2026-12-22 11:40';
+const BUILD='2026-12-22 11:50';
 function colRes(r){for(const k in r){if(k.includes('reserva')&&!/fecha|estado|tipo|clase/.test(k)&&String(r[k]).trim()!=='')return String(cell(r[k])).trim()}return ''}
 function colPosRes(r){for(const k of ['posicion','posicionreserva','posreserva','posres','itemreserva','posicionres'])if(r[k]!==undefined&&String(r[k]).trim()!=='')return String(cell(r[k])).trim();
   for(const k in r){if((k.startsWith('posicion')||(k.includes('pos')&&k.includes('res')))&&String(r[k]).trim()!=='')return String(cell(r[k])).trim()}return ''}
@@ -1805,6 +1805,7 @@ async function importarSolicitud(){const f=await pickFile('.xlsx,.xls');if(!f)re
   hist(S.draft,`Importó ${rows.length} ítems desde ${f.name}`);S.sel=id;S.isNew=true;S.dirty=true;S.view='detalle';render();
   const I=revisar(S.draft);toast(`Importado: ${rows.length} ítems · ${I.filter(x=>x.n==='error').length} error(es), ${I.filter(x=>x.n==='aviso').length} aviso(s). Revise y guarde.`)}
 
+let _ovDown=null;document.addEventListener('pointerdown',ev=>{_ovDown=ev.target&&ev.target.classList&&ev.target.classList.contains('ov')?ev.target:null},true);
 const ACT={
   async go(el){if(S.view==='detalle'&&S.dirty&&S.draft&&editable(S.draft)&&tieneContenido(S.draft)){await saveDraft(null,true);toast('Su borrador se guardó: lo encuentra en Solicitudes.')}
     const v=el.dataset.v;if(v==='nueva'){if(plantVis().length){S.modal={t:'nuevaDesde',q:''};render();return}nuevaSol();return}S.view=v;S.modal=null;render();window.scrollTo(0,0)},
@@ -1907,7 +1908,7 @@ const ACT={
   tutorial(){tourStart()},
   gTabGo(el){S.view='gestion';S.gTab=el.dataset.t;render()},
   async botAhora(){try{await FB.raw.doc('botEstado/orden').set({pedido:nowISO(),por:S.cuenta});toast('Orden enviada: el bot empezará en menos de 1 minuto.')}catch(e){toast('No se pudo enviar la orden: '+(e.message||e.code),'bad')}},
-  ovClick(el,ev){if(ev.target===el){S.modal=null;render()}},
+  ovClick(el,ev){/* solo si el clic EMPEZÓ y terminó en el fondo: arrastrar desde dentro de la ventana y soltar fuera no la cierra */if(ev.target===el&&_ovDown===el){S.modal=null;render()}_ovDown=null},
   matTab(el){S.matTab=el.dataset.t;render()},
   matModal(el){const m=el.dataset.id&&S.materiales.find(x=>x.id===el.dataset.id);S.modal={t:'mat',isNew:!m,v:m?clone(m):{codigo:'',desc:'',um:'UN',cat:'',calc:null},test:{}};render()},
   async matOK(){const v=S.modal.v;const code=String(v.codigo||'').trim();if(!/^[A-Za-z0-9_\-.]+$/.test(code)||!v.desc.trim()){toast('Código (solo letras/números) y descripción son obligatorios.','bad');return}
