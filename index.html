@@ -547,7 +547,8 @@ function vInicio(){
   <div class="card" id="tour-accion"><h2>Requieren acción</h2>${accion.length?tablaSol(accion,issuesOf):'<div class="empty">Nada pendiente. 👍</div>'}</div>`}
 const EST_PRIO=['Enviada','Observada','Validada','Exportada'];
 const enCola=s=>EST_PRIO.includes(s.estado)&&estadoEf(s)!=='Reservada';
-const chipPrio=s=>s.prioridad&&enCola(s)?' <span class="chip" style="background:#ffe7c2;color:#8a4b00;border-color:#f0b35c" title="Prioridad: se carga primero">⚡ Prioridad</span>':'';
+const conPrio=s=>s.prioridad&&(enCola(s)||s.estado==='Borrador');
+const chipPrio=s=>conPrio(s)?' <span class="chip" style="background:#ffe7c2;color:#8a4b00;border-color:#f0b35c" title="Prioridad: se carga primero">⚡ Prioridad</span>':'';
 /* ordenar: primero las prioritarias pendientes (por orden en que se marcaron), luego el resto */
 const ordPrio=(a,b)=>((b.prioridad&&enCola(b))?1:0)-((a.prioridad&&enCola(a))?1:0)||(a.prioridad&&b.prioridad?String(a.prioridadEn||'').localeCompare(String(b.prioridadEn||'')):0);
 function tablaSol(L,issuesOf){L=L.slice().sort(ordPrio);return `<div class="scroll"><table class="rs"><thead><tr><th>Fecha</th><th>Periodo</th><th>Embarcación</th><th>Sistema</th><th>Grafo / Pos</th><th>Actividad</th><th>Empresa</th><th>Ítems</th><th>Reserva</th><th>Estado</th><th>Revisión</th></tr></thead><tbody>
@@ -657,7 +658,9 @@ function vDetalle(){const s=S.draft;if(!s)return '<div class="empty">Seleccione 
    <div><label>Nombre de actividad</label><input data-b="draft.header.nombreActividad" value="${esc(h.nombreActividad)}" ${dis}>
     ${!h.pos?`<label style="margin-top:10px">Actividad tentativa (mientras se define la Pos.)</label><input data-b="draft.header.actividadTentativa" value="${esc(h.actividadTentativa)}" ${dis} placeholder="Ej. Cambio de válvulas de fondo">`:''}
     <label style="margin-top:10px">Periodo</label><select data-b="draft.periodo" data-rr="1" ${can('usuarios')&&!cerrada(s)?'':'disabled'} title="${can('usuarios')?'':'Solo el administrador asigna el periodo'}"><option value="">${esc(periodoEmb(h.proyecto)?'De la embarcación ('+periodoEmb(h.proyecto)+')':(periodoDe(s.fechaSolicitud)?'Por fecha ('+periodoDe(s.fechaSolicitud)+')':'Sin periodo'))}</option>${periodosList().map(p=>`<option ${s.periodo===p.nombre?'selected':''}>${esc(p.nombre)}</option>`).join('')}</select></div>
-   <div><label>Consideraciones</label><textarea data-b="draft.header.consideraciones" rows="2" ${dis}>${esc(h.consideraciones)}</textarea></div></div>
+   <div><label>Consideraciones</label><textarea data-b="draft.header.consideraciones" rows="2" ${dis}>${esc(h.consideraciones)}</textarea>
+    ${(()=>{const armando=ed&&(S.isNew||['Borrador','Observada'].includes(s.estado));if(!armando&&!s.prioridad)return '';
+      return `<label style="margin-top:10px;display:flex;align-items:center;gap:8px;padding:8px 10px;border:1px solid ${s.prioridad?'#f0b35c':'var(--line)'};border-radius:10px;background:${s.prioridad?'#fff4e0':'transparent'};color:${s.prioridad?'#8a4b00':'inherit'};cursor:${armando?'pointer':'default'};font-weight:600"><input type="checkbox" data-ch="prioridadChk" ${s.prioridad?'checked':''} ${armando?'':'disabled'} style="width:auto;margin:0"> ⚡ Solicitud prioritaria <span class="small muted" style="font-weight:400">${armando?'(máx. 3 por empresa · el bot la carga antes que las demás)':'· marcada al armar la lista'}</span></label>`})()}</div></div>
 </div>
   ${s.recargaDe?`<div class="card" style="border-left:5px solid #2f6fd6"><div class="row"><span>🔄 Solicitud generada para cargar código(s) <b>desbloqueado(s)</b> de una solicitud anterior${s.recargaDe.fechaOriginal?' (del '+esc(fdt(s.recargaDe.fechaOriginal))+')':''}. Al quedar reservada, la reserva vuelve a la original.</span><div style="flex:1"></div><button class="btn s" data-act="open" data-id="${esc(s.recargaDe.sol)}">Ver solicitud original</button></div></div>`:''}
   <div class="card"><div class="row" style="margin-bottom:10px"><h2 style="margin:0">Materiales (${(s.items||[]).length})</h2><div style="flex:1"></div>
@@ -715,8 +718,6 @@ function acciones(s,err){const b=[],e=s.estado,pl=can('validar'),own=s.createdBy
   if(can('reserva')&&['Exportada','Reservada'].includes(e))b.push(`<button class="btn" data-act="reservaModal">Registrar reserva / pos</button>`);
   {const pend=(s.items||[]).filter(i=>!i.reserva&&!sigueBloq(i));if(can('exportar')&&['Exportada','Reservada'].includes(e)&&(s.items||[]).some(i=>i.reserva)&&pend.length)b.push(`<button class="btn p" data-act="exportarPost">⬇ Excel carga posterior (${pend.length} ítem${pend.length>1?'s':''})</button>`)}
   /* 'Reservada' es el estado final: Diseño llega hasta la reserva (ya no se marca 'Atendida') */
-  if(!S.isNew&&enCola(s)&&(own||pl)){const nCola=(S.solicitudes||[]).filter(x=>enCola(x)&&(x.empresaId===s.empresaId)).length;
-    b.push(s.prioridad?`<button class="btn" data-act="prioridad" data-v="0" title="Volver al orden normal de la cola">⚡ Quitar prioridad</button>`:`<button class="btn" style="background:#fff4e0;border-color:#f0b35c;color:#8a4b00" data-act="prioridad" data-v="1" title="${nCola>1?`Tiene ${nCola} solicitudes en cola: esta se cargará primero`:'Se cargará antes que las demás solicitudes en cola'}">⚡ Marcar como prioridad</button>`)}
   if(can('crear')&&!S.isNew)b.push(`<button class="btn" data-act="duplicar">Duplicar</button>`);
   if((pl||(own&&e==='Borrador'))&&!['Anulada','Atendida'].includes(e)&&!S.isNew)b.push(`<button class="btn d" data-act="anular">Anular</button>`);
   if(pl&&['Anulada','Atendida'].includes(e))b.push(`<button class="btn" data-act="estado" data-e="Validada">Reabrir</button>`);
@@ -1585,7 +1586,7 @@ function retrasoCard(){if(!can('validar'))return '';const L=retrasadas();if(!L.l
 function periodoEmb(nombre){const e=embBy(nombre);return (e&&e.periodo)||''}
 
 /* ============ Lectura tolerante de columnas Reserva / Posición / Estado ============ */
-const BUILD='2026-12-28 16:40';
+const BUILD='2026-12-28 17:30';
 function colRes(r){for(const k in r){if(k.includes('reserva')&&!/fecha|estado|tipo|clase/.test(k)&&String(r[k]).trim()!=='')return String(cell(r[k])).trim()}return ''}
 function colPosRes(r){for(const k of ['posicion','posicionreserva','posreserva','posres','itemreserva','posicionres'])if(r[k]!==undefined&&String(r[k]).trim()!=='')return String(cell(r[k])).trim();
   for(const k in r){if((k.startsWith('posicion')||(k.includes('pos')&&k.includes('res')))&&String(r[k]).trim()!=='')return String(cell(r[k])).trim()}return ''}
@@ -1836,9 +1837,6 @@ const ACT={
     if(!esExportSAP(rows)){toast('El archivo no parece un export de SAP (columnas Grafo / Operación / Descripción Operación).','bad');return}abrirCargaSAP(rows,f.name,null,V)},
   embCancelSAP(){const M=S.modal;if(M&&M.volver){S.modal=M.volver;render()}else{S.modal=null;render()}},
   async recargaOK(){const M=S.modal;S.modal=null;render();try{await crearRecarga(M)}catch(e){toast('No se pudo generar la solicitud: '+(e.message||e),'bad')}render()},
-  async prioridad(el){const d=S.draft;if(!d)return;const v=el.dataset.v==='1';
-    if(v){const mias=(S.solicitudes||[]).filter(x=>x.id!==d.id&&enCola(x)&&x.prioridad&&x.empresaId===d.empresaId);if(mias.length>=3){toast(`Ya tiene ${mias.length} solicitudes con prioridad. Quite la prioridad de alguna antes de marcar otra.`,'bad');return}}
-    d.prioridad=v;if(v)d.prioridadEn=nowISO();else delete d.prioridadEn;hist(d,v?'Marcó la solicitud como PRIORIDAD':'Quitó la prioridad');S.dirty=true;await saveDraft(null);toast(v?'⚡ Marcada como prioridad: el bot la cargará primero.':'Prioridad quitada.')},
   delItem(el){S.draft.items.splice(+el.dataset.i,1);S.dirty=true;render()},
   delItemQ(el){const i=+el.dataset.i,it=S.draft.items[i];if(!it)return;S.modal={t:'confirm',title:'Eliminar material',msg:`¿Quitar de la solicitud el material ${i+1}: ${it.codigo||'REFERENCIAL'} — ${it.desc} (${it.cantidad} ${it.um})?`,ok:'Eliminar',danger:true,
     fn:()=>{const x=S.draft.items[i];if(x!==it)return;S.draft.items.splice(i,1);hist(S.draft,`Eliminó el material ${it.codigo||'referencial'} ${it.desc} (${it.cantidad} ${it.um})`);S.dirty=true;autoSaveSoon();toast('Material eliminado.');render()}};render()},
@@ -2130,6 +2128,11 @@ const ACT={
 };
 function confirmLeave(){return true}
 const CH={
+  prioridadChk(el){const d=S.draft;if(!d)return;const v=el.checked;
+    if(v){const emp=d.empresaId||myEmpresa();const mias=(S.solicitudes||[]).filter(x=>x.id!==d.id&&conPrio(x)&&x.empresaId===emp);
+      if(mias.length>=3){el.checked=false;toast(`Su empresa ya tiene ${mias.length} solicitudes prioritarias. Quite la prioridad de un borrador o espere a que se reserven.`,'bad');return}}
+    d.prioridad=v;if(v)d.prioridadEn=nowISO();else delete d.prioridadEn;hist(d,v?'Marcó la solicitud como PRIORIDAD':'Quitó la prioridad');
+    S.dirty=true;autoSaveSoon();render();if(v)toast('⚡ Prioritaria: al enviarla, el bot la cargará antes que las demás.')},
   async mejFoto(el){const f=el.files[0];if(!f)return;try{S.mejN.foto=await resizeImg(f);render()}catch(e){toast('No se pudo leer la imagen','bad')}},
   async mejEstado(el){const m=S.mejoras.find(x=>x.id===el.dataset.id);const b=clone(m);delete b.id;b.estado=el.value;await setDoc('mejoras/'+m.id,b);toast('Estado: '+el.value)},
   async impListaFile(el){const f=el.files[0];if(!f)return;try{const R=await readXLMatriz(f);if(!R.length){toast('No se encontraron columnas Código / Descripción / Cantidad en el archivo.','bad');return}S.modal.rows=R.map(emparejar);render()}catch(e){toast('No se pudo leer el archivo: '+e.message,'bad')}},
