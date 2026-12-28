@@ -487,8 +487,8 @@ DEF_DISENO = ['aidrogo@tasa.com.pe', 'onavarro@tasa.com.pe', 'hcuellar@tasa.com.
 CARGO_ALERTA = 'Encargado de diseño'
 XL_HEAD = ['Código', 'Texto breve de material', 'Un. medida de entrada', 'Cantidad', 'Observaciones', 'Reserva', 'Posición', 'Estado',
            'Proyecto', 'Sistema', 'Grafo', 'Pos.', 'Empresa', 'Correo 1', 'Correo 2', 'Correo 3', 'Consideraciones', 'Fecha solicitud',
-           'Fecha de carga', 'Nombre de actividad', 'Última Pos.', 'Solicitado por']
-XL_WCH = [10, 36, 8, 9, 14, 11, 8, 8, 16, 14, 10, 5, 12, 26, 28, 28, 40, 19, 11, 34, 9, 14]
+           'Fecha de carga', 'Nombre de actividad', 'Última Pos.', 'Solicitado por', 'Prioridad']
+XL_WCH = [10, 36, 8, 9, 14, 11, 8, 8, 16, 14, 10, 5, 12, 26, 28, 28, 40, 19, 11, 34, 9, 14, 10]
 
 def tiene_res(it): return bool(it.get('reserva')) or bool(re.match(r'^reserv', str(it.get('estado') or ''), re.I))
 def is_bloq(it): return it.get('estado') in ('Bloqueado', 'Desbloqueo solicitado', 'Desbloqueado') and not it.get('reserva')
@@ -581,7 +581,7 @@ def construir_excel(s, D, tz, destino):
                    h.get('proyecto'), h.get('sistema'), as_num(h.get('grafo')), as_num(h.get('pos')),
                    e.get('nombre') or h.get('empresaTxt') or '', ';'.join(c1), ';'.join(c2), ';'.join(c3),
                    h.get('consideraciones') or '', fsol, s.get('fechaCarga') or dmy(datetime.now(tz)), h.get('nombreActividad') or '',
-                   D.ultima_pos(h), str(s.get('createdBy') or '').upper()])
+                   D.ultima_pos(h), str(s.get('createdBy') or '').upper(), 'ALTA' if s.get('prioridad') else ''])
     for r in range(2, ws.max_row + 1):
         ws.cell(r, 18).number_format = 'yyyy-mm-dd hh:mm:ss'
     for i, w in enumerate(XL_WCH, 1):
@@ -792,6 +792,10 @@ class Bot:
     def exportar(self, D, K):
         hechos = set()
         val = [s for s in D.sol if s.get('estado') == 'Validada']
+        # Cola: primero las marcadas como PRIORIDAD (en el orden en que se marcaron), luego por fecha de solicitud
+        val.sort(key=lambda s: (0 if s.get('prioridad') else 1, str(s.get('prioridadEn') or '') if s.get('prioridad') else '', str(s.get('fechaSolicitud') or '')))
+        npr = sum(1 for s in val if s.get('prioridad'))
+        if npr: log.info(f'Cola: {npr} solicitud(es) con ⚡ PRIORIDAD van primero.')
         omit = lambda ref, m: (self.ev('info', f'Omitida {ref}: {m}') if self.c.prueba else log.debug(f'Omitida {ref}: {m}'))
         log.info(f'Solicitudes en la app: {len(D.sol)} · Validadas: {len(val)} · a automatizar ({self.c.desc}): '
                  f'{sum(1 for s in val if self.c.automatiza((s.get("header") or {}).get("sistema")))}')
@@ -837,8 +841,29 @@ class Bot:
         return hechos
 
     # ── 2. ejecutable ──
-    def ejecutar(self, carpetas, K):
-        for sdir in sorted(carpetas):
+    def carpetas_con_prioridad(self, D, K):
+        """Carpetas (sistema) que tienen en Solicitados el Excel de alguna solicitud marcada como PRIORIDAD."""
+        out = {}
+        if D is None: return out
+        for s in D.sol:
+            if not s.get('prioridad') or s.get('estado') not in ('Validada', 'Exportada'): continue
+            h = s.get('header') or {}
+            try:
+                pdir = K.proyecto(h.get('proyecto'))
+                sdir = K.sistema(pdir, self.c.carpeta_de(h.get('sistema'))) if pdir else None
+                if sdir and os.path.exists(os.path.join(K.subdir(sdir, self.c.sub_sol), nombre_archivo(s, self.c.tz))):
+                    t = str(s.get('prioridadEn') or '')
+                    out[sdir] = min(out.get(sdir, t), t)
+            except Exception:
+                pass
+        return out
+
+    def ejecutar(self, carpetas, K, D=None):
+        prio = self.carpetas_con_prioridad(D, K)
+        orden = sorted(carpetas, key=lambda d: (0 if d in prio else 1, prio.get(d, ''), d))
+        if prio:
+            log.info('Prioridad: primero se cargan ' + ', '.join(os.path.basename(os.path.dirname(d)) for d in orden if d in prio) + '.')
+        for sdir in orden:
             sol_dir = K.subdir(sdir, self.c.sub_sol)
             pend = glob.glob(os.path.join(sol_dir, '*.xls*'))
             pend = [p for p in pend if not os.path.basename(p).startswith('~$')]
@@ -1100,7 +1125,7 @@ class Bot:
                 log.warning('ejecutar_exe = no en config.ini: hay Excel en Solicitados pero el bot no ejecuta el Reservatron.')
             if self.c.ejecutar_exe:
                 carp = self.carpetas_a_ejecutar(exp, K, forzar_exe, D)
-                self.ejecutar(carp, K)
+                self.ejecutar(carp, K, D)
                 if carp: D = Datos(self.fs)
             nres = self.leer_reservados(D, K) if self.c.leer_res else 0
             try:
