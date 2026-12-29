@@ -296,7 +296,7 @@ const DEF_TPL=[
   {id:'acero_kg',nombre:'Plancha de acero — peso',um:'KG',inputs:['L','A','N'],formula:'N*L*A*(E/1000)*7850',consts:{E:6}},
   {id:'junta_kg',nombre:'Junta/anillo — peso por diámetro',um:'KG',inputs:['D','N'],formula:'N*PI*D*KGM',consts:{KGM:0.05}},
 ];
-const XL_HEAD=['Código','Texto breve de material','Un. medida de entrada','Cantidad','Observaciones','Reserva','Posición','Estado','Proyecto','Sistema','Grafo','Pos.','Empresa','Correo 1','Correo 2','Correo 3','Consideraciones','Fecha solicitud','Fecha de carga','Nombre de actividad','Última Pos.','Solicitado por','Prioridad'];
+const XL_HEAD=['Código','Texto breve de material','Un. medida de entrada','Cantidad','Observaciones','Reserva','Posición','Estado','Proyecto','Sistema','Grafo','Pos.','Empresa','Correo 1','Correo 2','Correo 3','Consideraciones','Fecha solicitud','Fecha de carga','Nombre de actividad','Última Pos.','Solicitado por','Prioridad','ID solicitud'];
 /* Última Pos. del grafo según el listado de actividades de la embarcación (el Reservatron la usa para ubicar los nodos nuevos) */
 function ultimaPos(h){const e=embBy(h.proyecto);if(!e)return null;const g=String(h.grafo||'').replace(/\D/g,'');
   const s=(e.sistemas||[]).find(x=>g&&String(x.grafo||'').replace(/\D/g,'')===g)||(e.sistemas||[]).find(x=>norm(x.nombre)===norm(h.sistema));
@@ -550,10 +550,26 @@ const enCola=s=>EST_PRIO.includes(s.estado)&&estadoEf(s)!=='Reservada';
 const conPrio=s=>s.prioridad&&(enCola(s)||s.estado==='Borrador');
 const chipPrio=s=>conPrio(s)?' <span class="chip" style="background:#ffe7c2;color:#8a4b00;border-color:#f0b35c" title="Prioridad: se carga primero">⚡ Prioridad</span>':'';
 /* ordenar: primero las prioritarias pendientes (por orden en que se marcaron), luego el resto */
+/* Carga agrupada: el bot junta en UNA sola carga las solicitudes de la misma contrata para el mismo grafo y Pos. */
+const claveGrupo=s=>{const h=s.header||{};const c=v=>String(v||'').trim().replace(/\.0+$/,'');return [c(h.grafo),c(h.pos),s.empresaId||norm(h.empresaTxt)||norm(s.createdBy)].join('|')};
+const grupoDe=s=>{const g=s.grupoCarga;return g&&(g.sols||[]).length>1?g:null};
+function porAgrupar(s){if(s.estado!=='Validada'||!(s.header||{}).grafo||!(s.header||{}).pos)return [];const k=claveGrupo(s);
+  return (S.solicitudes||[]).filter(x=>x.id!==s.id&&claveGrupo(x)===k&&(x.estado==='Validada'||(x.estado==='Exportada'&&grupoDe(x)&&!(x.items||[]).some(i=>i.reserva))))}
+const chipGrupo=s=>{const g=grupoDe(s);if(g)return ` <span class="chip" style="background:#e6f0ff;color:#1d4f9c;border-color:#9cbcf0" title="Cargada junto con otras ${g.sols.length-1} solicitud(es) del mismo grafo y Pos. (${esc(g.id)})">🔗 Agrupada ×${g.sols.length}</span>`;
+  const n=porAgrupar(s).length;return n?` <span class="chip" style="background:#eef4ff;color:#1d4f9c;border-color:#c5d7f5" title="Al exportar, el bot la cargará en una sola carga con ${n} solicitud(es) más del mismo grafo y Pos.">🔗 Se agrupará ×${n+1}</span>`:''};
+function confirmar(msg,ok,title){return new Promise(res=>{S.modal={t:'confirm',title:title||'Confirmar',msg,ok,_res:res,fn:async()=>res(true)};render()})}
+function cardGrupo(s){const g=grupoDe(s),pre=g?null:porAgrupar(s);if(!g&&!pre.length)return '';
+  const L=g?g.sols.map(x=>({...x,s:(S.solicitudes||[]).find(y=>y.id===x.id)})):[s,...pre].sort((a,b)=>String(a.fechaSolicitud).localeCompare(String(b.fechaSolicitud))).map(x=>({id:x.id,fecha:x.fechaSolicitud,por:x.createdBy,act:(x.header||{}).nombreActividad||(x.header||{}).consideraciones||'',items:(x.items||[]).length,s:x}));
+  const tot=L.reduce((a,x)=>a+(+x.items||0),0);
+  return `<div class="card" id="grupo-card" style="border-color:#9cbcf0;background:#f5f9ff"><h2>🔗 ${g?'Carga agrupada <span class="small muted" style="font-weight:400">'+esc(g.id)+'</span>':'Se cargará agrupada'}</h2>
+   <div class="small" style="margin:-4px 0 10px">${g?`Para ahorrar cargas en SAP, esta solicitud se cargó <b>en una sola carga</b> junto con ${L.length-1} solicitud(es) más de la misma contrata para el <b>grafo ${esc(s.header.grafo)} · Pos. ${esc(s.header.pos)}</b> (${tot} materiales en total${g.en?', '+esc(fdt(g.en)):''}). Cada solicitud conserva sus materiales y recibe sus propias reservas.`:`Hay ${L.length} solicitudes validadas de la misma contrata para el <b>grafo ${esc(s.header.grafo)} · Pos. ${esc(s.header.pos)}</b>: el bot las exportará y cargará <b>juntas, en una sola carga</b> (${tot} materiales).`}</div>
+   <div class="tw"><table><thead><tr><th>Solicitud</th><th>Fecha</th><th>Actividad / consideraciones</th><th>Ítems</th><th>Estado</th></tr></thead><tbody>
+   ${L.map(x=>{const y=x.s;const yo=x.id===s.id;return `<tr ${y&&!yo?`class="click" data-act="open" data-id="${esc(x.id)}"`:''} style="${yo?'background:#e6f0ff;font-weight:600':''}"><td data-l="Solicitud">${yo?'▶ Esta solicitud':esc(String(x.por||'').toUpperCase()||'—')}</td><td data-l="Fecha">${esc(fdt(x.fecha))}</td><td data-l="Actividad">${esc(x.act||'—')}</td><td data-l="Ítems">${esc(x.items)}</td><td data-l="Estado">${y?chip(estadoEf(y)):'<span class="muted small">no disponible</span>'}</td></tr>`}).join('')}
+   </tbody></table></div></div>`}
 const ordPrio=(a,b)=>((b.prioridad&&enCola(b))?1:0)-((a.prioridad&&enCola(a))?1:0)||(a.prioridad&&b.prioridad?String(a.prioridadEn||'').localeCompare(String(b.prioridadEn||'')):0);
 function tablaSol(L,issuesOf){L=L.slice().sort(ordPrio);return `<div class="scroll"><table class="rs"><thead><tr><th>Fecha</th><th>Periodo</th><th>Embarcación</th><th>Sistema</th><th>Grafo / Pos</th><th>Actividad</th><th>Empresa</th><th>Ítems</th><th>Reserva</th><th>Estado</th><th>Revisión</th></tr></thead><tbody>
   ${L.map(s=>{const is=issuesOf?issuesOf(s):revisar(s);const er=is.filter(i=>i.n==='error').length,av=is.filter(i=>i.n==='aviso').length;const e=empBy(s.empresaId);
-  return `<tr class="click" data-act="open" data-id="${esc(s.id)}"><td data-l="Fecha">${esc(fdt(s.fechaSolicitud))}</td><td data-l="Periodo">${esc(solPeriodo(s)||'—')}</td><td data-l="Embarcación"><b>${esc(s.header.proyecto||'—')}</b></td><td data-l="Sistema">${esc(s.header.sistema||'—')}</td><td data-l="Grafo / Pos" class="mono">${esc(s.header.grafo||'—')} / ${esc(s.header.pos||'—')}</td><td data-l="Actividad">${esc((s.header.nombreActividad||(s.header.actividadTentativa?'(tentativa) '+s.header.actividadTentativa:'')||s.header.consideraciones||'').slice(0,60))}</td><td data-l="Empresa">${esc(e?e.nombre:(s.header.empresaTxt||'—'))}</td><td data-l="Ítems">${(s.items||[]).length}</td><td data-l="Reserva" class="mono">${esc(resumenReserva(s)||'—')}</td><td data-l="Estado">${chip(estadoEf(s))}${chipPrio(s)}${can('validar')&&retrasada(s)?` <span class="chip" style="background:#fbdcd8;color:#7d1a10">⏰ ${diasEnCurso(s)} d</span>`:''}${(s.items||[]).some(sigueBloq)?` <span class="chip" style="background:#fbdcd8;color:#7d1a10">🔒 ${(s.items||[]).filter(sigueBloq).length} bloq.</span>`:(s.items||[]).some(isBloq)?' <span class="chip" style="background:#d6e4fc;color:#123c8f">🔓 por cargar</span>':''}${S.pendIds&&S.pendIds.has(s.id)?' <span class="chip" style="background:#fde6e3;color:#701a10" title="Guardada solo en este equipo; aún no llega al servidor">⏳ sin enviar</span>':''}</td><td data-l="Revisión">${er?`<span class="chip e-Observada">${er} error</span>`:''} ${av?`<span class="chip ref">${av} aviso</span>`:''}${!er&&!av?'<span class="chip e-Validada">OK</span>':''}</td></tr>`}).join('')}</tbody></table></div>`}
+  return `<tr class="click" data-act="open" data-id="${esc(s.id)}"><td data-l="Fecha">${esc(fdt(s.fechaSolicitud))}</td><td data-l="Periodo">${esc(solPeriodo(s)||'—')}</td><td data-l="Embarcación"><b>${esc(s.header.proyecto||'—')}</b></td><td data-l="Sistema">${esc(s.header.sistema||'—')}</td><td data-l="Grafo / Pos" class="mono">${esc(s.header.grafo||'—')} / ${esc(s.header.pos||'—')}</td><td data-l="Actividad">${esc((s.header.nombreActividad||(s.header.actividadTentativa?'(tentativa) '+s.header.actividadTentativa:'')||s.header.consideraciones||'').slice(0,60))}</td><td data-l="Empresa">${esc(e?e.nombre:(s.header.empresaTxt||'—'))}</td><td data-l="Ítems">${(s.items||[]).length}</td><td data-l="Reserva" class="mono">${esc(resumenReserva(s)||'—')}</td><td data-l="Estado">${chip(estadoEf(s))}${chipPrio(s)}${chipGrupo(s)}${can('validar')&&retrasada(s)?` <span class="chip" style="background:#fbdcd8;color:#7d1a10">⏰ ${diasEnCurso(s)} d</span>`:''}${(s.items||[]).some(sigueBloq)?` <span class="chip" style="background:#fbdcd8;color:#7d1a10">🔒 ${(s.items||[]).filter(sigueBloq).length} bloq.</span>`:(s.items||[]).some(isBloq)?' <span class="chip" style="background:#d6e4fc;color:#123c8f">🔓 por cargar</span>':''}${S.pendIds&&S.pendIds.has(s.id)?' <span class="chip" style="background:#fde6e3;color:#701a10" title="Guardada solo en este equipo; aún no llega al servidor">⏳ sin enviar</span>':''}</td><td data-l="Revisión">${er?`<span class="chip e-Observada">${er} error</span>`:''} ${av?`<span class="chip ref">${av} aviso</span>`:''}${!er&&!av?'<span class="chip e-Validada">OK</span>':''}</td></tr>`}).join('')}</tbody></table></div>`}
 
 /* ---------- Lista ---------- */
 function vLista(){const f=S.filt;let L=visibles();
@@ -642,10 +658,11 @@ function vDetalle(){const s=S.draft;if(!s)return '<div class="empty">Seleccione 
   const sel=(opts,cur,ch,ph)=>`<select data-ch="${ch}" ${dis}><option value="">${ph}</option>${opts.map(o=>`<option value="${esc(o[0])}" ${String(o[0])===String(cur)?'selected':''}>${esc(o[1])}</option>`).join('')}${cur&&!opts.some(o=>String(o[0])===String(cur))?`<option selected value="${esc(cur)}">${esc(cur)} (no registrado)</option>`:''}</select>`;
   const reservaEd=can('reserva')&&!['Anulada'].includes(s.estado)&&!cerrada(s);const verRes=(s.items||[]).some(i=>i.reserva||i.posicion||i.estado)||!['Borrador','Observada','Enviada'].includes(s.estado);const ep=estProy(emb);
   const lim=!pl&&accEmp(s.empresaId)?s.empresaId:'';const embOps=S.embarcaciones.filter(x=>(estProy(x)!=='Cerrado'||norm(x.nombre)===norm(h.proyecto))&&(!lim||permEmb(lim,x.nombre)));
-  return `<div class="head"><button class="btn s" data-act="back">← Volver</button><h1>${S.isNew?'Nueva solicitud':'Solicitud'}</h1>${chip(s.estado)}${chipPrio(s)}${s.origen==='excel'?`<span class="chip">Importada: ${esc(s.archivo||'Excel')}</span>`:''}<div class="sp"></div>
+  return `<div class="head"><button class="btn s" data-act="back">← Volver</button><h1>${S.isNew?'Nueva solicitud':'Solicitud'}</h1>${chip(s.estado)}${chipPrio(s)}${chipGrupo(s)}${s.origen==='excel'?`<span class="chip">Importada: ${esc(s.archivo||'Excel')}</span>`:''}<div class="sp"></div>
    <span id="dirty-ind" class="small muted">${dirtyTxt()}</span>${ed?`<button class="btn p" data-act="guardar">Guardar</button>`:''}</div>
   ${emb&&ep==='Cerrado'?`<div class="bad" style="margin-bottom:12px">Proyecto <b>${esc(emb.nombre)}</b> CERRADO: la solicitud es de solo lectura y no se registran reservas.</div>`:emb&&ep==='Por cerrar'?`<div class="warn" style="margin:0 0 12px">Proyecto <b>${esc(emb.nombre)}</b> por cerrar: confirme pronto las solicitudes pendientes.</div>`:''}
   <div id="st-panel">${estadoPanel(s)}</div>
+  ${S.isNew?'':cardGrupo(s)}
   <div class="grid" style="grid-template-columns:minmax(0,2fr) minmax(260px,1fr)"><div>
   <div class="card" id="tour-asig"><h2>Asignación</h2>${lim&&ed?(embOps.length?'<div class="small muted" style="margin:-6px 0 10px">🔒 Solo se muestran las embarcaciones y sistemas habilitados para su empresa.</div>':'<div class="bad" style="margin-bottom:10px">🔒 Su empresa todavía no tiene embarcaciones habilitadas para solicitar material. Comuníquese con Planificación / Diseño.</div>'):''}<div class="grid g3">
    <div><label>Embarcación (proyecto)</label>${sel(embOps.map(x=>[x.nombre,x.nombre+(estProy(x)!=='Activo'?' ('+estProy(x).toLowerCase()+')':'')]),h.proyecto,'emb','Seleccione…')}</div>
@@ -1586,7 +1603,7 @@ function retrasoCard(){if(!can('validar'))return '';const L=retrasadas();if(!L.l
 function periodoEmb(nombre){const e=embBy(nombre);return (e&&e.periodo)||''}
 
 /* ============ Lectura tolerante de columnas Reserva / Posición / Estado ============ */
-const BUILD='2026-12-28 17:30';
+const BUILD='2026-12-29 10:30';
 function colRes(r){for(const k in r){if(k.includes('reserva')&&!/fecha|estado|tipo|clase/.test(k)&&String(r[k]).trim()!=='')return String(cell(r[k])).trim()}return ''}
 function colPosRes(r){for(const k of ['posicion','posicionreserva','posreserva','posres','itemreserva','posicionres'])if(r[k]!==undefined&&String(r[k]).trim()!=='')return String(cell(r[k])).trim();
   for(const k in r){if((k.startsWith('posicion')||(k.includes('pos')&&k.includes('res')))&&String(r[k]).trim()!=='')return String(cell(r[k])).trim()}return ''}
@@ -1790,10 +1807,13 @@ function sanitize(s){return String(s||'').replace(/[^A-Za-z0-9]/g,'_')}
 function nombreArchivo(s){const h=s.header,d=new Date(s.fechaSolicitud||Date.now());const p=n=>String(n).padStart(2,'0');
   return `${sanitize(h.proyecto)}-${sanitize(h.sistema)}-${sanitize(String(h.consideraciones||h.nombreActividad||'').slice(0,52))}_${d.getFullYear()}-${p(d.getMonth()+1)}-${p(d.getDate())}_${p(d.getHours())}-${p(d.getMinutes())}-${p(d.getSeconds())}.xlsx`}
 const asNum=v=>/^\d+$/.test(String(v??'').trim())?Number(v):(String(v??'').trim()||null);
-function buildXL(s,solo){const h=s.header,e0=empBy(s.empresaId)||{};const C=correosSol(s);const e={nombre:e0.nombre,correo1:C.c1.join(';'),correo2:C.c2.join(';'),correo3:C.c3.join(';')};const rows=[XL_HEAD];
-  (solo||s.items||[]).forEach(it=>rows.push([asNum(it.codigo),it.desc,it.um,fmt(it.cantidad),it.obs||null,asNum(it.reserva),asNum(it.posicion),(!String(it.codigo||'').trim()?'Sin código':(EST_SAP.includes(it.estado||'')?null:it.estado)||null),h.proyecto,h.sistema,asNum(h.grafo),asNum(h.pos),e.nombre||h.empresaTxt||'',e.correo1||'',e.correo2||'',e.correo3||'',h.consideraciones||'',new Date(s.fechaSolicitud),s.fechaCarga||dmy(new Date()),h.nombreActividad||'',ultimaPos(h),String(s.createdBy||'').toUpperCase(),s.prioridad?'ALTA':'']));
+function buildXL(s,solo){const G=Array.isArray(s)?s:[s];s=G[0];const h=s.header,e0=empBy(s.empresaId)||{};
+  const C={c1:[],c2:[],c3:[]};G.forEach(x=>{const c=correosSol(x);C.c1.push(...c.c1);C.c2.push(...c.c2);C.c3.push(...c.c3)});C.c1=uniq(C.c1);C.c3=uniq(C.c3);C.c2=uniq(C.c2).filter(m=>!C.c3.includes(m));
+  const e={nombre:e0.nombre,correo1:C.c1.join(';'),correo2:C.c2.join(';'),correo3:C.c3.join(';')};const rows=[XL_HEAD];
+  const cons=uniq(G.map(x=>String((x.header||{}).consideraciones||'').trim()).filter(Boolean)).join(' / ');const por=uniq(G.map(x=>String(x.createdBy||'').toUpperCase()).filter(Boolean)).join(', ');const prio=G.some(x=>x.prioridad)?'ALTA':'';
+  G.forEach(x=>((G.length===1&&solo)||x.items||[]).forEach(it=>rows.push([asNum(it.codigo),it.desc,it.um,fmt(it.cantidad),it.obs||null,asNum(it.reserva),asNum(it.posicion),(!String(it.codigo||'').trim()?'Sin código':(EST_SAP.includes(it.estado||'')?null:it.estado)||null),h.proyecto,h.sistema,asNum(h.grafo),asNum(h.pos),e.nombre||h.empresaTxt||'',e.correo1||'',e.correo2||'',e.correo3||'',cons,new Date(s.fechaSolicitud),G.map(y=>y.fechaCarga).find(Boolean)||dmy(new Date()),h.nombreActividad||'',ultimaPos(h),por,prio,x.id||''])));
   const ws=XLSX.utils.aoa_to_sheet(rows,{cellDates:true});for(let r=2;r<=rows.length;r++){const c=ws['R'+r];if(c)c.z='yyyy-mm-dd hh:mm:ss'}
-  ws['!cols']=XL_HEAD.map((x,i)=>({wch:[10,36,8,9,14,11,8,8,16,14,10,5,12,26,28,28,40,19,11,34,9,14,10][i]}));
+  ws['!cols']=XL_HEAD.map((x,i)=>({wch:[10,36,8,9,14,11,8,8,16,14,10,5,12,26,28,28,40,19,11,34,9,14,10,22][i]}));
   const wb=XLSX.utils.book_new();XLSX.utils.book_append_sheet(wb,ws,'Pedido');return XLSX.write(wb,{type:'array',bookType:'xlsx'})}
 async function saveFile(name,data){if(S.dl){try{await S.dl.save({filename:name,data});return true}catch(e){if(e&&e.code==='declined')toast('Descarga cancelada');else toast('No se pudo descargar: '+(e.message||e.code),'bad');return false}}
   if(S.demo||S.fb){const b=new Blob([data]);const a=document.createElement('a');a.href=URL.createObjectURL(b);a.download=name;document.body.appendChild(a);a.click();a.remove();return true}
@@ -1801,6 +1821,8 @@ async function saveFile(name,data){if(S.dl){try{await S.dl.save({filename:name,d
 
 async function importarSolicitud(){const f=await pickFile('.xlsx,.xls');if(!f)return;let rows;try{rows=await readXL(f)}catch(e){toast(e.message,'bad');return}
   rows=rows.filter(r=>r.codigo!==''||r.textobrevedematerial!=='');if(!rows.length){toast('El archivo no tiene filas de materiales.','bad');return}
+  {const ids=uniq(rows.map(r=>String(r.idsolicitud||'').trim()).filter(Boolean)),ex=ids.filter(id=>(S.solicitudes||[]).some(x=>x.id===id));
+   if(ex.length){S.modal={t:'info',title:'Excel de solicitudes ya registradas',html:`Este Excel corresponde a ${ex.length>1?ex.length+' solicitudes que ya están':'una solicitud que ya está'} en la app${ex.length>1?' (carga agrupada)':''}. Para registrar sus reservas, abra cada solicitud y use <b>Cargar Excel devuelto</b> (el bot lo hace solo desde la carpeta Reservados).<div style="margin-top:10px">${ex.map(id=>{const x=S.solicitudes.find(y=>y.id===id);return `<button class="btn s" data-act="open" data-id="${esc(id)}" style="margin:2px">${esc((x.header||{}).proyecto||'')} · Pos ${esc((x.header||{}).pos||'—')} · ${esc(fdt(x.fechaSolicitud))}</button>`}).join('')}</div>`};render();return}}
   const r0=rows[0];{const e0=embBy(r0.proyecto);if(e0&&estProy(e0)==='Cerrado'){S.modal={t:'info',title:'Proyecto cerrado',html:`El proyecto <b>${esc(e0.nombre)}</b> está cerrado y ya no recibe solicitudes. Cambie su estado en Embarcaciones si necesita reabrirlo.`};render();return}}let empresaId='';const en=String(r0.empresa||'').trim();
   if(en){let e=S.empresas.find(x=>norm(x.nombre)===norm(en));if(!e){const id=newId('empresas');e={id,nombre:en,correo1:cell(r0.correo1),correo2:cell(r0.correo2),correo3:cell(r0.correo3)};const b={...e};delete b.id;await setDoc('empresas/'+id,b).catch(()=>{})}empresaId=e.id}
   let fs=r0.fechasolicitud;fs=fs instanceof Date?fs:(fs&&!isNaN(new Date(fs))?new Date(fs):new Date());fs=new Date(Math.round(fs.getTime()/1000)*1000).toISOString();
@@ -1878,8 +1900,17 @@ const ACT={
   observar(){S.modal={t:'obs',txt:''};render()},
   async obsOK(){const t=S.modal.txt.trim();if(!t){toast('Escriba la observación.','bad');return}S.draft.estado='Observada';S.draft.observacion=t;S.modal=null;await saveDraft('Observó: '+t)},
   async exportar(){const d=S.draft;if(S.dirty)await saveDraft('Guardó antes de exportar');if(!window.XLSX){toast('No se pudo cargar el generador de Excel.','bad');return}
-    if(!d.fechaCarga)d.fechaCarga=dmy(new Date());const ok=await saveFile(nombreArchivo(d),buildXL(d));
-    if(ok&&d.estado==='Validada'){d.estado='Exportada';await saveDraft('Generó Excel para carga')}else if(ok){await saveDraft('Volvió a generar el Excel')}},
+    if(!d.fechaCarga)d.fechaCarga=dmy(new Date());
+    const g=grupoDe(d);let G=g?g.sols.map(x=>x.id===d.id?d:(S.solicitudes||[]).find(y=>y.id===x.id)).filter(Boolean):[d,...porAgrupar(d).filter(x=>x.estado==='Validada')];
+    G.sort((a,b)=>String(a.fechaSolicitud).localeCompare(String(b.fechaSolicitud)));
+    if(G.length>1&&!g&&!(await confirmar(`Hay ${G.length} solicitudes validadas de la misma contrata para el grafo ${d.header.grafo} · Pos. ${d.header.pos}. ¿Generar UN solo Excel con todas (una sola carga)?`,'Sí, agrupar','Carga agrupada')))G=[d];
+    const nom=G.length>1?nombreArchivo(G[0]).replace(/\.xlsx$/i,'')+`_AGRUPADO-${G.length}.xlsx`:nombreArchivo(d);
+    const ok=await saveFile(nom,buildXL(G));if(!ok)return;
+    if(G.length>1&&!g){const info={id:'GC-'+new Date().toISOString().slice(2,19).replace(/[-:T]/g,'').replace(/^(\d{6})/,'$1-')+'-'+String(d.header.grafo).slice(-4),archivo:nom,en:nowISO(),n:G.length,
+        sols:G.map(x=>({id:x.id,fecha:x.fechaSolicitud||'',por:x.createdBy||'',act:(x.header||{}).nombreActividad||(x.header||{}).consideraciones||'',items:(x.items||[]).length}))};
+      for(const x of G.filter(x=>x.id!==d.id)){const y=clone(x);y.grupoCarga=info;if(!y.fechaCarga)y.fechaCarga=d.fechaCarga;if(y.estado==='Validada')y.estado='Exportada';hist(y,`Generó Excel para carga agrupada ${info.id} (${G.length} solicitudes)`);try{const b=clone(y);delete b.id;await setDoc('solicitudes/'+y.id,b)}catch(e){toast('No se pudo actualizar una de las solicitudes agrupadas: '+e.message,'bad')}}
+      d.grupoCarga=info}
+    if(d.estado==='Validada'){d.estado='Exportada';await saveDraft(G.length>1?`Generó Excel para carga agrupada (${G.length} solicitudes)`:'Generó Excel para carga')}else{await saveDraft('Volvió a generar el Excel')}},
   bsuModal(el){const i=+el.dataset.i,sid=el.dataset.sid||'';const it=bsuItem({sid,i});if(!it)return;S.modal={t:'bsu',i,sid,v:{codigo:it.codigo||'',desc:it.desc||'',cantidad:it.cantidad||'',reserva:it.reserva||'',posicion:'',nota:'',avisar:true}};render()},
   async bsuOK(){const M=S.modal,v=M.v,it=bsuItem(M);if(!it)return;const pos=String(v.posicion||'').trim(),res=String(v.reserva||'').trim(),cod=String(v.codigo||'').trim();
     if(!pos){toast('Ingrese la nueva posición del BSU.','bad');return}if(!res){toast('Ingrese la reserva.','bad');return}
@@ -1912,7 +1943,7 @@ const ACT={
   duplicar(){const s=clone(S.draft);s.id=newId('solicitudes');s.estado='Borrador';s.fechaSolicitud=nowISO();s.createdBy=S.cuenta;s.historial=[];delete s.fechaCarga;delete s.origen;s.items.forEach(i=>{i.reserva='';i.posicion='';i.estado=''});hist(s,'Duplicó una solicitud');S.draft=s;S.sel=s.id;S.isNew=true;S.dirty=true;render()},
   anular(){S.modal={t:'confirm',title:'Anular solicitud',msg:'La solicitud quedará anulada. ¿Continuar?',ok:'Anular',danger:true,fn:async()=>{S.draft.estado='Anulada';await saveDraft('Anuló la solicitud')}};render()},
   async confirmOK(){const f=S.modal.fn;S.modal=null;render();await f()},
-  closeM(){S.modal=null;render()},
+  closeM(){const r=S.modal&&S.modal._res;S.modal=null;render();if(r)r(false)},
   tutorial(){tourStart()},
   gTabGo(el){S.view='gestion';S.gTab=el.dataset.t;render()},
   async botAhora(){try{await FB.raw.doc('botEstado/orden').set({pedido:nowISO(),por:S.cuenta});toast('Orden enviada: el bot empezará en menos de 1 minuto.')}catch(e){toast('No se pudo enviar la orden: '+(e.message||e.code),'bad')}},
@@ -2195,7 +2226,9 @@ const CH={
   rolPerm(el){const r=S.rolesEd[+el.dataset.i],p=el.dataset.p;r.permisos=el.checked?[...new Set([...(r.permisos||[]),p])]:(r.permisos||[]).filter(x=>x!==p)},
   async embPeriodo(el){const e=S.embarcaciones.find(x=>x.id===el.dataset.id);const b=clone(e);delete b.id;b.periodo=el.value;await setDoc('embarcaciones/'+e.id,b);toast(`${e.nombre}: periodo ${el.value||'sin asignar'}`)},
   async embEstado(el){const e=S.embarcaciones.find(x=>x.id===el.dataset.id);const b=clone(e);delete b.id;b.estado=el.value;await setDoc('embarcaciones/'+e.id,b);toast(`${e.nombre}: proyecto ${el.value.toLowerCase()}`)},
-  async resXL(el){const f=el.files[0];if(!f)return;let rows;try{rows=await readXL(f)}catch(e){toast(e.message,'bad');return}const d=S.draft;let nR=0,nB=0,nSinNum=0;const used=new Set();const now=nowISO();const noEnc=[];
+  async resXL(el){const f=el.files[0];if(!f)return;let rows;try{rows=await readXL(f)}catch(e){toast(e.message,'bad');return}const d=S.draft;
+    if(rows.some(r=>String(r.idsolicitud||'').trim())){const n0=rows.length;rows=rows.filter(r=>String(r.idsolicitud||'').trim()===d.id);
+      if(!rows.length){toast('Este Excel no tiene filas de esta solicitud (es de otra carga agrupada).','bad');return}if(rows.length<n0)toast(`Excel agrupado: se toman solo las ${rows.length} filas de esta solicitud.`)}let nR=0,nB=0,nSinNum=0;const used=new Set();const now=nowISO();const noEnc=[];
     const cab=rows.length?Object.keys(rows[0]):[];
     rows.forEach(r=>{const c=String(cell(r.codigo)).trim().replace(/\.0+$/,''),res=colRes(r),p=colPosRes(r),est=colEst(r);if(!c)return;
       const bq=/bloq/i.test(est);const i=d.items.findIndex((it,ix)=>!used.has(ix)&&String(it.codigo).trim()===c&&(bq?!it.reserva:true));if(i<0){noEnc.push(c);return}used.add(i);const it=d.items[i];

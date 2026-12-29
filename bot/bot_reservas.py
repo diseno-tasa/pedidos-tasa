@@ -79,7 +79,8 @@ DEF_CFG = {
                  'ejecutable': 'C*digo_reserva*.exe'},
     'proceso': {'intervalo_minutos': '15', 'exportar': 'si', 'ejecutar_exe': 'no', 'leer_reservados': 'si',
                 'tiempo_max_exe_minutos': '60', 'operador_sap': '', 'espera_respuesta_minutos': '10',
-                'argumentos_exe': '--auto --operador {operador} --espera {espera}', 'reintentar_minutos': '60', 'procesar_desde': '', 'modo_prueba': 'no', 'zona_horaria': '-5'},
+                'argumentos_exe': '--auto --operador {operador} --espera {espera}', 'reintentar_minutos': '60',
+                'agrupar_solicitudes': 'si', 'juntar_carpetas': 'si', 'procesar_desde': '', 'modo_prueba': 'no', 'zona_horaria': '-5'},
     'red': {'proxy': ''},
     'actividades': {'actualizar': 'no', 'cada_minutos': '60', 'carpeta': r'%USERPROFILE%\OneDrive - Tecnológica de Alimentos S.A\Escritorio\Actividades',
                     'sociedad': 'TA10', 'favorito': 'F00005', 'transaccion': '', 'disposicion_fila': '1', 'ventanas': '3'},
@@ -134,6 +135,7 @@ class Cfg:
         self.espera = max(1, int(float(g('proceso', 'espera_respuesta_minutos') or 10)))
         self.exe_args = g('proceso', 'argumentos_exe').replace('{operador}', self.operador or 'AIDROGO').replace('{espera}', str(self.espera)).split()
         self.reintentar = int(float(g('proceso', 'reintentar_minutos') or 0))
+        self.agrupar = si('proceso', 'agrupar_solicitudes'); self.juntar = si('proceso', 'juntar_carpetas')
         self.procesar_desde = g('proceso', 'procesar_desde')
         self.prueba = prueba or si('proceso', 'modo_prueba')
         self.tz = timezone(timedelta(hours=float(g('proceso', 'zona_horaria') or -5)))
@@ -487,8 +489,8 @@ DEF_DISENO = ['aidrogo@tasa.com.pe', 'onavarro@tasa.com.pe', 'hcuellar@tasa.com.
 CARGO_ALERTA = 'Encargado de diseño'
 XL_HEAD = ['Código', 'Texto breve de material', 'Un. medida de entrada', 'Cantidad', 'Observaciones', 'Reserva', 'Posición', 'Estado',
            'Proyecto', 'Sistema', 'Grafo', 'Pos.', 'Empresa', 'Correo 1', 'Correo 2', 'Correo 3', 'Consideraciones', 'Fecha solicitud',
-           'Fecha de carga', 'Nombre de actividad', 'Última Pos.', 'Solicitado por', 'Prioridad']
-XL_WCH = [10, 36, 8, 9, 14, 11, 8, 8, 16, 14, 10, 5, 12, 26, 28, 28, 40, 19, 11, 34, 9, 14, 10]
+           'Fecha de carga', 'Nombre de actividad', 'Última Pos.', 'Solicitado por', 'Prioridad', 'ID solicitud']
+XL_WCH = [10, 36, 8, 9, 14, 11, 8, 8, 16, 14, 10, 5, 12, 26, 28, 28, 40, 19, 11, 34, 9, 14, 10, 22]
 
 def tiene_res(it): return bool(it.get('reserva')) or bool(re.match(r'^reserv', str(it.get('estado') or ''), re.I))
 def is_bloq(it): return it.get('estado') in ('Bloqueado', 'Desbloqueo solicitado', 'Desbloqueado') and not it.get('reserva')
@@ -567,21 +569,42 @@ def nombre_archivo(s, tz):
     txt = str(h.get('consideraciones') or h.get('nombreActividad') or '')[:52]
     return f"{sanitize(h.get('proyecto'))}-{sanitize(h.get('sistema'))}-{sanitize(txt)}_{d:%Y-%m-%d}_{d:%H-%M-%S}.xlsx"
 
-def construir_excel(s, D, tz, destino):
-    """Mismo contenido que buildXL() de la app (hoja 'Pedido')."""
-    h = s.get('header') or {}
-    c1, c2, c3, e = D.correos(s)
-    fsol = fecha_local(s.get('fechaSolicitud'), tz)
+def archivo_de(s, tz):
+    """Nombre del Excel de carga de la solicitud (el del grupo, si fue agrupada)."""
+    g = s.get('grupoCarga') or {}
+    return g.get('archivo') or nombre_archivo(s, tz)
+
+def nombre_grupo(sols, tz):
+    base = nombre_archivo(sols[0], tz)[:-5]
+    return f"{base}_AGRUPADO-{len(sols)}.xlsx" if len(sols) > 1 else base + '.xlsx'
+
+def construir_excel(sols, D, tz, destino):
+    """Mismo contenido que buildXL() de la app (hoja 'Pedido'). Con varias solicitudes (agrupadas: mismo grafo,
+    Pos. y contrata) se arma UNA sola carga: los datos de cabecera de la fila 2 (los que usa el Reservatron) reúnen
+    los de todas, y cada fila lleva en 'ID solicitud' a qué solicitud pertenece, para devolverle su reserva."""
+    if isinstance(sols, dict): sols = [sols]
+    s0 = sols[0]; h0 = s0.get('header') or {}
+    C1, C2, C3, e = [], [], [], {}
+    for s in sols:
+        c1, c2, c3, e1 = D.correos(s); C1 += c1; C2 += c2; C3 += c3; e = e or e1
+    C1, C3 = uniq(C1), uniq(C3); C2 = [m for m in uniq(C2) if m not in C3]
+    cons = ' / '.join(uniq([str((s.get('header') or {}).get('consideraciones') or '').strip() for s in sols if str((s.get('header') or {}).get('consideraciones') or '').strip()]))
+    pedidos = ', '.join(uniq([str(s.get('createdBy') or '').upper() for s in sols if s.get('createdBy')]))
+    prio = 'ALTA' if any(s.get('prioridad') for s in sols) else ''
+    fsol = fecha_local(s0.get('fechaSolicitud'), tz)
+    fcar = next((s.get('fechaCarga') for s in sols if s.get('fechaCarga')), None) or dmy(datetime.now(tz))
     wb = openpyxl.Workbook(); ws = wb.active; ws.title = 'Pedido'
     ws.append(XL_HEAD)
-    for it in s.get('items') or []:
-        est = it.get('estado') or ''
-        ws.append([as_num(it.get('codigo')), it.get('desc'), it.get('um'), fmt(it.get('cantidad')), it.get('obs') or None,
-                   as_num(it.get('reserva')), as_num(it.get('posicion')), ('Sin código' if not str(it.get('codigo') or '').strip() else (None if est in EST_SAP else est)),
-                   h.get('proyecto'), h.get('sistema'), as_num(h.get('grafo')), as_num(h.get('pos')),
-                   e.get('nombre') or h.get('empresaTxt') or '', ';'.join(c1), ';'.join(c2), ';'.join(c3),
-                   h.get('consideraciones') or '', fsol, s.get('fechaCarga') or dmy(datetime.now(tz)), h.get('nombreActividad') or '',
-                   D.ultima_pos(h), str(s.get('createdBy') or '').upper(), 'ALTA' if s.get('prioridad') else ''])
+    for s in sols:
+        h = s.get('header') or {}
+        for it in s.get('items') or []:
+            est = it.get('estado') or ''
+            ws.append([as_num(it.get('codigo')), it.get('desc'), it.get('um'), fmt(it.get('cantidad')), it.get('obs') or None,
+                       as_num(it.get('reserva')), as_num(it.get('posicion')), ('Sin código' if not str(it.get('codigo') or '').strip() else (None if est in EST_SAP else est)),
+                       h0.get('proyecto'), h0.get('sistema'), as_num(h0.get('grafo')), as_num(h0.get('pos')),
+                       e.get('nombre') or h0.get('empresaTxt') or '', ';'.join(C1), ';'.join(C2), ';'.join(C3),
+                       cons, fsol, fcar, h0.get('nombreActividad') or h.get('nombreActividad') or '',
+                       D.ultima_pos(h0), pedidos, prio, s.get('id') or ''])
     for r in range(2, ws.max_row + 1):
         ws.cell(r, 18).number_format = 'yyyy-mm-dd hh:mm:ss'
     for i, w in enumerate(XL_WCH, 1):
@@ -789,16 +812,25 @@ class Bot:
             return False
 
     # ── 1. exportar ──
+    @staticmethod
+    def clave_grupo(s):
+        """Se cargan juntas las solicitudes de la MISMA contrata para el mismo grafo y Pos."""
+        h = s.get('header') or {}
+        return (codigo(h.get('grafo')), codigo(h.get('pos')), s.get('empresaId') or norm(h.get('empresaTxt')) or norm(s.get('createdBy')))
+
     def exportar(self, D, K):
         hechos = set()
         val = [s for s in D.sol if s.get('estado') == 'Validada']
         # Cola: primero las marcadas como PRIORIDAD (en el orden en que se marcaron), luego por fecha de solicitud
-        val.sort(key=lambda s: (0 if s.get('prioridad') else 1, str(s.get('prioridadEn') or '') if s.get('prioridad') else '', str(s.get('fechaSolicitud') or '')))
+        orden = lambda s: (0 if s.get('prioridad') else 1, str(s.get('prioridadEn') or '') if s.get('prioridad') else '', str(s.get('fechaSolicitud') or ''))
+        val.sort(key=orden)
         npr = sum(1 for s in val if s.get('prioridad'))
         if npr: log.info(f'Cola: {npr} solicitud(es) con ⚡ PRIORIDAD van primero.')
         omit = lambda ref, m: (self.ev('info', f'Omitida {ref}: {m}') if self.c.prueba else log.debug(f'Omitida {ref}: {m}'))
         log.info(f'Solicitudes en la app: {len(D.sol)} · Validadas: {len(val)} · a automatizar ({self.c.desc}): '
                  f'{sum(1 for s in val if self.c.automatiza((s.get("header") or {}).get("sistema")))}')
+        # 1) solicitudes listas para exportar, con su carpeta
+        grupos = {}
         for s in val:
             h = s.get('header') or {}
             ref = f"{h.get('proyecto')} · {h.get('sistema') or '(sin sistema)'} · Pos {h.get('pos') or '—'}"
@@ -817,28 +849,89 @@ class Bot:
             sdir = K.sistema(pdir, carp)
             if not sdir:
                 self.alerta(f'No encuentro la carpeta "{carp}" dentro de {pdir}.'); continue
-            sol_dir = K.subdir(sdir, self.c.sub_sol); res_dir = K.subdir(sdir, self.c.sub_res)
-            nombre = nombre_archivo(s, self.c.tz); destino = os.path.join(sol_dir, nombre)
-            ya = os.path.exists(destino) or os.path.exists(os.path.join(res_dir, nombre))
-            if self.c.prueba:
-                self.ev('info', f'[PRUEBA] Exportaría {ref} → {destino}{" (ya existe)" if ya else ""}'); continue
-            for intento in range(2):
-                if not ya:
-                    os.makedirs(sol_dir, exist_ok=True)
-                    construir_excel(s, D, self.c.tz, destino)
-                if not s.get('fechaCarga'): s['fechaCarga'] = dmy(datetime.now(self.c.tz))
-                s['estado'] = 'Exportada'
-                self.hist(s, f'🤖 Bot: {"el Excel ya estaba" if ya else "generó el Excel"} en {sol_dir if not ya else "la carpeta"} ({nombre})')
-                if self.guardar_sol(s, ['estado', 'fechaCarga', 'historial'], ''):
-                    self.ev('ok', f'Exportada {ref} → {destino}'); hechos.add(sdir)
-                    self.st.setdefault('exportados', {})[destino] = now_iso(); break
-                # conflicto: alguien la editó; volver a leer
-                s2 = self.fs.leer('solicitudes/' + s['id'])
-                if not s2 or s2.get('estado') != 'Validada':
-                    if not ya and os.path.exists(destino): os.remove(destino)
-                    self.ev('aviso', f'{ref}: cambió en la app mientras se exportaba; se omitió.'); break
-                s.clear(); s.update(s2)
+            k = (sdir,) + (self.clave_grupo(s) if self.c.agrupar else (s['id'],))
+            g = grupos.setdefault(k, {'sdir': sdir, 'ref': ref, 'nuevas': [], 'previas': []})
+            g['nuevas'].append(s)
+        # 2) se suman las ya exportadas del mismo grafo/Pos./contrata cuyo Excel aún espera en Solicitados (no cargado)
+        if self.c.agrupar and grupos:
+            for s in D.sol:
+                if s.get('estado') != 'Exportada' or any(tiene_res(i) for i in s.get('items') or []): continue
+                for k, g in grupos.items():
+                    if k[1:] != self.clave_grupo(s): continue
+                    sol_dir = K.subdir(g['sdir'], self.c.sub_sol)
+                    if os.path.exists(os.path.join(sol_dir, archivo_de(s, self.c.tz))):
+                        g['previas'].append(s)
+                    break
+        # 3) un Excel por grupo
+        for k, g in grupos.items():
+            self.exportar_grupo(g, D, K, hechos, orden)
         return hechos
+
+    def exportar_grupo(self, g, D, K, hechos, orden):
+        sdir, ref = g['sdir'], g['ref']
+        sol_dir = K.subdir(sdir, self.c.sub_sol); res_dir = K.subdir(sdir, self.c.sub_res)
+        miembros = sorted(g['previas'] + g['nuevas'], key=lambda s: str(s.get('fechaSolicitud') or ''))
+        viejos = {os.path.join(sol_dir, archivo_de(s, self.c.tz)) for s in g['previas']}
+        if len(miembros) == 1 and not g['previas']:
+            s = miembros[0]; nombre = nombre_archivo(s, self.c.tz)
+        else:
+            nombre = nombre_grupo(miembros, self.c.tz)
+        destino = os.path.join(sol_dir, nombre)
+        ya = len(miembros) == 1 and (os.path.exists(destino) or os.path.exists(os.path.join(res_dir, nombre)))
+        txt_grupo = f' · AGRUPADA: {len(miembros)} solicitudes en una sola carga' if len(miembros) > 1 else ''
+        if self.c.prueba:
+            self.ev('info', f'[PRUEBA] Exportaría {ref}{txt_grupo} → {destino}{" (ya existe)" if ya else ""}'); return
+        for intento in range(3):
+            if len(miembros) > 1:
+                gid = 'GC-' + datetime.now(self.c.tz).strftime('%y%m%d-%H%M%S') + f"-{codigo((miembros[0].get('header') or {}).get('grafo'))[-4:]}"
+                info = {'id': gid, 'archivo': nombre, 'en': now_iso(), 'n': len(miembros),
+                        'sols': [{'id': m['id'], 'fecha': m.get('fechaSolicitud') or '', 'por': m.get('createdBy') or '',
+                                  'act': (m.get('header') or {}).get('nombreActividad') or (m.get('header') or {}).get('consideraciones') or '',
+                                  'items': len(m.get('items') or [])} for m in miembros]}
+            else:
+                info = None
+            if not ya:
+                os.makedirs(sol_dir, exist_ok=True)
+                construir_excel(miembros, D, self.c.tz, destino)
+            caidas = []
+            for s in miembros:
+                guardada = False
+                for _ in range(3):
+                    if not s.get('fechaCarga'): s['fechaCarga'] = dmy(datetime.now(self.c.tz))
+                    era = s.get('estado'); s['estado'] = 'Exportada'
+                    campos = ['estado', 'fechaCarga', 'historial']
+                    if info is not None or s.get('grupoCarga'):
+                        s['grupoCarga'] = info; campos.append('grupoCarga')
+                    self.hist(s, f'🤖 Bot: {"el Excel ya estaba" if ya else "generó el Excel"} en {sol_dir if not ya else "la carpeta"} ({nombre})'
+                                 + (f' · agrupada en {info["id"]} con {len(miembros) - 1} solicitud(es) más del mismo grafo y Pos.' if info else ''))
+                    if self.guardar_sol(s, campos, ''):
+                        guardada = True; break
+                    s2 = self.fs.leer('solicitudes/' + s['id'])   # alguien la editó: volver a leer
+                    if not s2 or s2.get('estado') not in ('Validada', 'Exportada'): break
+                    s.clear(); s.update(s2)
+                if not guardada: caidas.append(s)
+            if not caidas:
+                break
+            # alguna cambió en la app mientras se exportaba: se rehace la carga sin ella
+            for s in caidas:
+                self.ev('aviso', f'{ref}: una solicitud cambió en la app mientras se exportaba; se quitó de la carga.')
+            miembros = [m for m in miembros if m not in caidas]
+            if not miembros:
+                if not ya and os.path.exists(destino): os.remove(destino)
+                return
+            if len(miembros) == 1:
+                if os.path.exists(destino) and not ya: os.remove(destino)
+                nombre = nombre_archivo(miembros[0], self.c.tz); destino = os.path.join(sol_dir, nombre)
+            else:
+                nombre = nombre_grupo(miembros, self.c.tz); destino2 = os.path.join(sol_dir, nombre)
+                if destino2 != destino and os.path.exists(destino): os.remove(destino)
+                destino = destino2
+        for v in viejos:   # los Excel anteriores quedan reemplazados por el agrupado
+            if os.path.normcase(v) != os.path.normcase(destino) and os.path.exists(v):
+                try: os.remove(v); self.st.setdefault('exportados', {}).pop(v, None)
+                except OSError as ex: self.alerta(f'No se pudo borrar {v} (ya está incluido en {nombre}): {ex}')
+        self.ev('ok', f'Exportada {ref}{txt_grupo} → {destino}'); hechos.add(sdir)
+        self.st.setdefault('exportados', {})[destino] = now_iso()
 
     # ── 2. ejecutable ──
     def carpetas_con_prioridad(self, D, K):
@@ -851,7 +944,7 @@ class Bot:
             try:
                 pdir = K.proyecto(h.get('proyecto'))
                 sdir = K.sistema(pdir, self.c.carpeta_de(h.get('sistema'))) if pdir else None
-                if sdir and os.path.exists(os.path.join(K.subdir(sdir, self.c.sub_sol), nombre_archivo(s, self.c.tz))):
+                if sdir and os.path.exists(os.path.join(K.subdir(sdir, self.c.sub_sol), archivo_de(s, self.c.tz))):
                     t = str(s.get('prioridadEn') or '')
                     out[sdir] = min(out.get(sdir, t), t)
             except Exception:
@@ -863,49 +956,72 @@ class Bot:
         orden = sorted(carpetas, key=lambda d: (0 if d in prio else 1, prio.get(d, ''), d))
         if prio:
             log.info('Prioridad: primero se cargan ' + ', '.join(os.path.basename(os.path.dirname(d)) for d in orden if d in prio) + '.')
+        trabajos = []
         for sdir in orden:
             sol_dir = K.subdir(sdir, self.c.sub_sol)
-            pend = glob.glob(os.path.join(sol_dir, '*.xls*'))
-            pend = [p for p in pend if not os.path.basename(p).startswith('~$')]
+            pend = [p for p in glob.glob(os.path.join(sol_dir, '*.xls*')) if not os.path.basename(p).startswith('~$')]
             if not pend: continue
-            exe = K.exe(sdir)
-            if not exe:
+            if not K.exe(sdir):
                 self.alerta(f'No hay ejecutable ({self.c.exe_patron}) en {sdir}.'); continue
-            if self.c.prueba:
-                self.ev('info', f'[PRUEBA] Ejecutaría {exe} ({len(pend)} archivo(s) en Solicitados)'); continue
-            self.ev('info', f'Ejecutando {os.path.basename(exe)} en {sdir} ({len(pend)} archivo(s))…')
-            self.estado_app('ejecutando', f'Cargando en SAP: {os.path.basename(os.path.dirname(sdir))} / {os.path.basename(sdir)}')
-            t0 = time.time()
+            trabajos.append((sdir, pend))
+        if not trabajos: return
+        if self.c.juntar and len(trabajos) > 1:
+            # Una sola corrida del Reservatron para TODAS las carpetas: así los grafos de distintos proyectos/sistemas
+            # se reparten entre las ventanas de SAP en paralelo (antes cada carpeta esperaba a que terminara la anterior).
+            self.correr_reservatron(trabajos[0][0], trabajos, K)
+        else:
+            for t in trabajos:
+                self.correr_reservatron(t[0], [t], K)
+
+    def correr_reservatron(self, sdir, trabajos, K):
+        exe = K.exe(sdir)
+        pend = [p for _, l in trabajos for p in l]
+        extra = [d for d, _ in trabajos if d != sdir]
+        nombre = lambda d: f'{os.path.basename(os.path.dirname(d))} / {os.path.basename(d)}'
+        donde = nombre(sdir) + (f' + {len(extra)} carpeta(s) más' if extra else '')
+        if self.c.prueba:
+            self.ev('info', f'[PRUEBA] Ejecutaría {exe} en {donde} ({len(pend)} archivo(s) en Solicitados)'); return
+        self.ev('info', f'Ejecutando {os.path.basename(exe)} en {donde} ({len(pend)} archivo(s))…')
+        if extra: log.info('Carga conjunta (ventanas de SAP en paralelo por grafo): ' + '; '.join(nombre(d) for d, _ in trabajos))
+        self.estado_app('ejecutando', f'Cargando en SAP: {donde}')
+        t0 = time.time()
+        try:
+            kw = {'creationflags': subprocess.CREATE_NEW_CONSOLE} if os.name == 'nt' else {}
+            cmd = ([exe] if exe.lower().endswith('.exe') or os.name == 'nt' else [sys.executable, exe]) + self.c.exe_args
+            if os.path.normcase(os.path.dirname(os.path.abspath(exe))) != os.path.normcase(os.path.abspath(sdir)):
+                cmd += ['--carpeta', sdir]
+            if extra:
+                cmd += ['--extra', '|'.join(K.subdir(d, self.c.sub_sol) for d in extra)]
+            for d, _ in trabajos:
+                self.st.setdefault('intentos', {})[d] = now_iso()
+            import threading
+            fin_hb = threading.Event()
+            def _latido():  # mantiene "en línea" en la app mientras el Reservatron trabaja
+                while not fin_hb.wait(120):
+                    self.estado_app('ejecutando', f'Cargando en SAP: {donde}')
+            threading.Thread(target=_latido, daemon=True).start()
             try:
-                kw = {'creationflags': subprocess.CREATE_NEW_CONSOLE} if os.name == 'nt' else {}
-                cmd = ([exe] if exe.lower().endswith('.exe') or os.name == 'nt' else [sys.executable, exe]) + self.c.exe_args
-                if os.path.normcase(os.path.dirname(os.path.abspath(exe))) != os.path.normcase(os.path.abspath(sdir)):
-                    cmd += ['--carpeta', sdir]
-                self.st.setdefault('intentos', {})[sdir] = now_iso()
-                import threading
-                fin_hb = threading.Event()
-                def _latido():  # mantiene "en línea" en la app mientras el Reservatron trabaja
-                    while not fin_hb.wait(120):
-                        self.estado_app('ejecutando', f'Cargando en SAP: {os.path.basename(os.path.dirname(sdir))} / {os.path.basename(sdir)}')
-                threading.Thread(target=_latido, daemon=True).start()
-                try:
-                    r = subprocess.run(cmd, cwd=sdir, timeout=self.c.exe_timeout, stdin=subprocess.DEVNULL, **kw)
-                finally:
-                    fin_hb.set()
-                quedan = [p for p in pend if os.path.exists(p)]
-                resumen = self.resumen_reservatron(sdir)
-                proy = os.path.basename(os.path.dirname(sdir))
-                txt = {0: 'todo procesado', 1: 'quedaron archivos pendientes', 2: 'error general (¿SAP abierto y con sesión?)',
-                       3: 'otro Reservatron ya estaba trabajando en esa carpeta'}.get(r.returncode, f'código {r.returncode}')
-                lvl = 'ok' if r.returncode == 0 and not quedan else ('error' if r.returncode == 2 else 'aviso')
-                self.ev(lvl, f'Reservatron en {proy}: {txt} ({time.time() - t0:.0f} s). {len(pend) - len(quedan)} de {len(pend)} archivo(s) pasaron a Reservados.'
-                             + (f' {resumen}' if resumen else ''))
-                if r.returncode == 2: self.alerta(f'Reservatron en {proy} no pudo trabajar: {resumen or "revise SAP"}')
-                for q in quedan: self.alerta(f'Quedó en Solicitados sin procesar: {q}')
-            except subprocess.TimeoutExpired:
-                self.ev('error', f'{os.path.basename(exe)} superó {self.c.exe_timeout // 60} min en {sdir}; se dejó de esperar.')
-            except Exception as e:
-                self.ev('error', f'No se pudo ejecutar {exe}: {e}')
+                r = subprocess.run(cmd, cwd=sdir, timeout=self.c.exe_timeout, stdin=subprocess.DEVNULL, **kw)
+            finally:
+                fin_hb.set()
+            quedan = [p for p in pend if os.path.exists(p)]
+            resumen = self.resumen_reservatron(sdir)
+            proy = os.path.basename(os.path.dirname(sdir)) + (f' (+{len(extra)} carpeta(s))' if extra else '')
+            txt = {0: 'todo procesado', 1: 'quedaron archivos pendientes', 2: 'error general (¿SAP abierto y con sesión?)',
+                   3: 'otro Reservatron ya estaba trabajando en esa carpeta'}.get(r.returncode, f'código {r.returncode}')
+            lvl = 'ok' if r.returncode == 0 and not quedan else ('error' if r.returncode == 2 else 'aviso')
+            self.ev(lvl, f'Reservatron en {proy}: {txt} ({time.time() - t0:.0f} s). {len(pend) - len(quedan)} de {len(pend)} archivo(s) pasaron a Reservados.'
+                         + (f' {resumen}' if resumen else ''))
+            if r.returncode == 2: self.alerta(f'Reservatron en {proy} no pudo trabajar: {resumen or "revise SAP"}')
+            if extra and all(os.path.exists(p) for _, l in trabajos[1:] for p in l) and len(quedan) < len(pend) and \
+                    any(not os.path.exists(p) for p in trabajos[0][1]):
+                self.alerta(f'El Reservatron de {nombre(sdir)} no cargó las otras carpetas: actualícelo a la versión con "--extra" '
+                            f'o ponga juntar_carpetas = no en config.ini.')
+            for q in quedan: self.alerta(f'Quedó en Solicitados sin procesar: {q}')
+        except subprocess.TimeoutExpired:
+            self.ev('error', f'{os.path.basename(exe)} superó {self.c.exe_timeout // 60} min en {donde}; se dejó de esperar.')
+        except Exception as e:
+            self.ev('error', f'No se pudo ejecutar {exe}: {e}')
 
     @staticmethod
     def resumen_reservatron(sdir):
@@ -931,7 +1047,7 @@ class Bot:
                 pdir = K.proyecto(h.get('proyecto'))
                 sdir = K.sistema(pdir, self.c.carpeta_de(h.get('sistema'))) if pdir else None
                 if not sdir: continue
-                p = os.path.join(K.subdir(sdir, self.c.sub_sol), nombre_archivo(s, self.c.tz))
+                p = os.path.join(K.subdir(sdir, self.c.sub_sol), archivo_de(s, self.c.tz))
                 if os.path.exists(p): out.append(p)
             except Exception as e:
                 log.debug(f'pendientes_de_la_app: {e}')
@@ -987,29 +1103,51 @@ class Bot:
                     self.ev('aviso', f'No se pudo leer {base}: {e}'); self.st['procesados'][key] = {'t': now_iso(), 'r': 'ilegible'}; continue
                 if not rows:
                     self.st['procesados'][key] = {'t': now_iso(), 'r': 'vacío'}; continue
-                s, como = buscar_solicitud(rows, D, self.c.tz)
-                if not s:
+                # Excel agrupado (o con columna 'ID solicitud'): cada fila vuelve a SU solicitud
+                por_id = {}
+                for r in rows:
+                    rid = str(r.get('idsolicitud') or '').strip()
+                    if rid: por_id.setdefault(rid, []).append(r)
+                if por_id and all(str(r.get('idsolicitud') or '').strip() for r in rows):
+                    partes = []
+                    for rid, rr in por_id.items():
+                        s = next((x for x in D.sol if x.get('id') == rid), None)
+                        if s: partes.append((s, rr, 'ID de la solicitud' + (f' (carga agrupada de {len(por_id)})' if len(por_id) > 1 else '')))
+                        else: self.alerta(f'{base}: la solicitud {rid} ya no existe en la app.')
+                else:
+                    s, como = buscar_solicitud(rows, D, self.c.tz)
+                    partes = [(s, rows, como)] if s else []
+                if not partes:
                     self.alerta(f'Excel sin solicitud en la app: {path}')
                     self.st['procesados'][key] = {'t': now_iso(), 'r': 'sin solicitud'}; continue
-                h = s.get('header') or {}; ref = f"{h.get('proyecto')} · {h.get('sistema')} · Pos {h.get('pos') or '—'}"
-                ok = False
-                for intento in range(3):
-                    nR, nB, nSin, noenc, cambio = aplicar_reservas(s, rows)
-                    if not cambio:
-                        ok = True; break
-                    det = f'{nR} reservado(s)' + (f', {nB} bloqueado(s)' if nB else '') + (f', {nSin} sin número' if nSin else '') + (f', {len(noenc)} código(s) no encontrados' if noenc else '')
-                    self.hist(s, f'🤖 Bot: actualizó reserva desde {base} ({det})')
-                    if self.guardar_sol(s, ['items', 'estado', 'historial'], f'Actualizaría {ref} desde {base}: {det}'):
-                        if not self.c.prueba:
-                            self.ev('ok', f'Reserva registrada: {ref} ← {base} ({det}; asociada por {como}){" → Reservada" if s.get("estado") == "Reservada" else ""}')
-                        if noenc: self.alerta(f'{base}: códigos que no están en la solicitud: {", ".join(noenc[:8])}')
-                        ok = True; n += 1; break
-                    s2 = self.fs.leer('solicitudes/' + s['id'])
-                    if not s2: break
-                    s.clear(); s.update(s2)
-                if ok and not self.c.prueba:
-                    self.st['procesados'][key] = {'t': now_iso(), 'r': s['id']}
+                todo_ok = True
+                for s, rows_s, como in partes:
+                    ok, n1 = self.aplicar_excel(s, rows_s, base, como)
+                    n += n1; todo_ok = todo_ok and ok
+                if todo_ok and not self.c.prueba:
+                    self.st['procesados'][key] = {'t': now_iso(), 'r': ','.join(x[0]['id'] for x in partes)}
         return n
+
+    def aplicar_excel(self, s, rows, base, como):
+        """Pasa a la solicitud las reservas de sus filas del Excel devuelto. Devuelve (ok, 1 si actualizó)."""
+        h = s.get('header') or {}; ref = f"{h.get('proyecto')} · {h.get('sistema')} · Pos {h.get('pos') or '—'}"
+        n = 0
+        ok = False
+        for intento in range(3):
+            nR, nB, nSin, noenc, cambio = aplicar_reservas(s, rows)
+            if not cambio:
+                ok = True; break
+            det = f'{nR} reservado(s)' + (f', {nB} bloqueado(s)' if nB else '') + (f', {nSin} sin número' if nSin else '') + (f', {len(noenc)} código(s) no encontrados' if noenc else '')
+            self.hist(s, f'🤖 Bot: actualizó reserva desde {base} ({det})')
+            if self.guardar_sol(s, ['items', 'estado', 'historial'], f'Actualizaría {ref} desde {base}: {det}'):
+                if not self.c.prueba:
+                    self.ev('ok', f'Reserva registrada: {ref} ← {base} ({det}; asociada por {como}){" → Reservada" if s.get("estado") == "Reservada" else ""}')
+                if noenc: self.alerta(f'{base}: códigos que no están en la solicitud: {", ".join(noenc[:8])}')
+                ok = True; n += 1; break
+            s2 = self.fs.leer('solicitudes/' + s['id'])
+            if not s2: break
+            s.clear(); s.update(s2)
+        return ok, n
 
     # ── estado en la app ──
     def actualizar_actividades(self, D, forzar=False):
@@ -1181,7 +1319,7 @@ def diagnostico(cfg):
         print(f'    se automatiza: {"SÍ" if cfg.automatiza(h.get("sistema")) else "NO"} · carpeta proyecto: {pdir or "NO ENCONTRADA"}'
               f' · carpeta destino: {sdir or "NO ENCONTRADA (" + cfg.carpeta_de(h.get("sistema")) + ")"}')
         if sdir:
-            sol_dir = K.subdir(sdir, cfg.sub_sol); nom = nombre_archivo(s, cfg.tz)
+            sol_dir = K.subdir(sdir, cfg.sub_sol); nom = archivo_de(s, cfg.tz)
             print(f'    Excel esperado: {nom} → {"ESTÁ en Solicitados" if os.path.exists(os.path.join(sol_dir, nom)) else ("ya en Reservados" if os.path.exists(os.path.join(K.subdir(sdir, cfg.sub_res), nom)) else "NO está en Solicitados ni en Reservados")}')
     print('\n=== Excel que hay ahora en las carpetas Solicitados ===')
     for sdir in K.carpetas_sistema():

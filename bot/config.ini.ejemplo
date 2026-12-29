@@ -45,6 +45,11 @@ operador_sap = AIDROGO
 espera_respuesta_minutos = 10
 ; Cada cuántos minutos reintentar archivos del bot que quedaron en Solicitados (0 = no reintentar)
 reintentar_minutos = 60
+; Juntar en UNA sola carga las solicitudes validadas de la misma contrata para el mismo grafo y Pos. (si/no)
+agrupar_solicitudes = si
+; Cargar todas las carpetas pendientes en una sola corrida del Reservatron, para que los grafos distintos
+; (de otros proyectos/sistemas) se repartan entre las ventanas de SAP en paralelo (si/no)
+juntar_carpetas = si
 leer_reservados = si
 tiempo_max_exe_minutos = 60
 ; Solo lee Excel de Reservados modificados desde esta fecha (AAAA-MM-DD HH:MM).
