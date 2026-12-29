@@ -50,6 +50,9 @@ agrupar_solicitudes = si
 ; Cargar todas las carpetas pendientes en una sola corrida del Reservatron, para que los grafos distintos
 ; (de otros proyectos/sistemas) se repartan entre las ventanas de SAP en paralelo (si/no)
 juntar_carpetas = si
+; Consolidar: un mismo código (misma unidad) pedido en varias solicitudes de la carga agrupada va en UNA sola posición
+; de SAP con la cantidad sumada y los textos de medidas unidos (p. ej. "300 x 300 (2 pzas) + 200 x 200"). (si/no)
+consolidar_materiales = si
 leer_reservados = si
 tiempo_max_exe_minutos = 60
 ; Solo lee Excel de Reservados modificados desde esta fecha (AAAA-MM-DD HH:MM).

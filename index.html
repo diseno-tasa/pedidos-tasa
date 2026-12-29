@@ -693,7 +693,7 @@ function vDetalle(){const s=S.draft;if(!s)return '<div class="empty">Seleccione 
     <td data-l="Cantidad"><div class="row" style="flex-wrap:nowrap">${ed?`<input class="mono" style="width:90px" data-b="draft.items.${i}.cantidad" value="${esc(it.cantidad)}" inputmode="decimal">`:`<b class="mono">${esc(it.cantidad)}</b>`}${ed&&m&&m.calc?`<button class="btn s" data-act="calcItem" data-i="${i}" title="Calcular por medidas">📐</button>`:''}</div></td>
     <td data-l="Observaciones">${ed?`<input data-b="draft.items.${i}.obs" value="${esc(it.obs)}">`:esc(it.obs)}</td>
     ${verRes?`<td data-l="Reserva">${reservaEd?`<input class="mono" style="width:100px" data-b="draft.items.${i}.reserva" value="${esc(it.reserva)}">`:`<span class="mono">${esc(it.reserva||'—')}</span>`}</td>
-    <td data-l="Posición">${reservaEd?`<input class="mono" style="width:60px" data-b="draft.items.${i}.posicion" value="${esc(it.posicion)}">`:`<span class="mono">${esc(it.posicion||'—')}</span>`}${it.bsu&&it.bsu.anterior?`<div class="small muted" style="white-space:nowrap">antes: <s class="mono">${esc(it.bsu.anterior.reserva||'')}/${esc(it.bsu.anterior.posicion||'')}</s></div>`:''}</td>
+    <td data-l="Posición">${reservaEd?`<input class="mono" style="width:60px" data-b="draft.items.${i}.posicion" value="${esc(it.posicion)}">`:`<span class="mono">${esc(it.posicion||'—')}</span>`}${it.bsu&&it.bsu.anterior?`<div class="small muted" style="white-space:nowrap">antes: <s class="mono">${esc(it.bsu.anterior.reserva||'')}/${esc(it.bsu.anterior.posicion||'')}</s></div>`:''}${it.posCompartida&&it.reserva?`<div class="small" style="white-space:nowrap;color:#1d4f9c" title="Posición consolidada: en SAP se cargó una sola posición de ${esc(it.posCompartida.total)} ${esc(it.um)}${it.posCompartida.txt?' ('+esc(it.posCompartida.txt)+')':''} que suma lo pedido por ${esc(it.posCompartida.n)} líneas de la carga agrupada">🔗 compartida · total ${esc(it.posCompartida.total)} ${esc(it.um)}</div>`:''}</td>
     <td data-l="Estado SAP">${reservaEd&&!['Borrador','Observada'].includes(s.estado)?`<select data-ch="estSap" data-i="${i}" style="min-width:120px">${EST_SAP.map(x=>`<option value="${x}" ${(it.estado||'')===x?'selected':''}>${labSap(x)||'—'}</option>`).join('')}</select>${isBloq(it)&&it.bloqueo&&it.bloqueo.desde?`<div class="small muted">${diasDesde(it.bloqueo.desde)} día(s)</div>`:''}`:(chipSap(it.estado)||'<span class="muted">—</span>')+(it.recarga&&!it.reserva?`<div class="small"><a href="#" data-act="open" data-id="${esc(it.recarga.sol)}">🔄 En carga en nueva solicitud</a></div>`:'')}</td>`:''}</tr>`}).join('')}</tbody></table></div>`:'<div class="empty">Agregue materiales con el buscador. Si no lo encuentra, regístrelo como referencial.</div>'}
    ${ed?'<div class="row" id="tour-add" style="margin-top:10px"><button class="btn" data-act="refModal">+ No encuentro el material (referencial)</button><button class="btn" data-act="impLista">⬆ Importar lista (Excel)</button>'+(iaDisponible()?'<label class="btn" style="display:inline-flex;gap:6px;cursor:pointer" title="Foto de una lista escrita a mano o impresa: marque el área de esta actividad y la app la lee">📷 Lista desde foto<input type="file" accept="image/*" data-ch="impFotoDirecto" style="display:none"></label>'+(S.ultimaFoto?'<button class="btn s" data-act="fotoAnteriorDirecto" title="Usar la misma foto para marcar el área de otra actividad">🖼 Foto anterior</button>':''):'')+'</div>':''}</div>
   </div><div>
@@ -1603,7 +1603,7 @@ function retrasoCard(){if(!can('validar'))return '';const L=retrasadas();if(!L.l
 function periodoEmb(nombre){const e=embBy(nombre);return (e&&e.periodo)||''}
 
 /* ============ Lectura tolerante de columnas Reserva / Posición / Estado ============ */
-const BUILD='2026-12-29 10:30';
+const BUILD='2026-12-29 11:10';
 function colRes(r){for(const k in r){if(k.includes('reserva')&&!/fecha|estado|tipo|clase/.test(k)&&String(r[k]).trim()!=='')return String(cell(r[k])).trim()}return ''}
 function colPosRes(r){for(const k of ['posicion','posicionreserva','posreserva','posres','itemreserva','posicionres'])if(r[k]!==undefined&&String(r[k]).trim()!=='')return String(cell(r[k])).trim();
   for(const k in r){if((k.startsWith('posicion')||(k.includes('pos')&&k.includes('res')))&&String(r[k]).trim()!=='')return String(cell(r[k])).trim()}return ''}
@@ -1807,11 +1807,25 @@ function sanitize(s){return String(s||'').replace(/[^A-Za-z0-9]/g,'_')}
 function nombreArchivo(s){const h=s.header,d=new Date(s.fechaSolicitud||Date.now());const p=n=>String(n).padStart(2,'0');
   return `${sanitize(h.proyecto)}-${sanitize(h.sistema)}-${sanitize(String(h.consideraciones||h.nombreActividad||'').slice(0,52))}_${d.getFullYear()}-${p(d.getMonth()+1)}-${p(d.getDate())}_${p(d.getHours())}-${p(d.getMinutes())}-${p(d.getSeconds())}.xlsx`}
 const asNum=v=>/^\d+$/.test(String(v??'').trim())?Number(v):(String(v??'').trim()||null);
+/* Consolidación (igual que el bot): mismo código y unidad → UNA posición; suma cantidad y une los textos de medidas.
+   El texto va al de la posición en SAP (40 caracteres): si no entra, ese material se deja en filas separadas. */
+const MAX_TXT_SAP=40;
+function _obsPartes(o){const t=String(o||'').replace(/\s+/g,' ').trim();const m=t.match(/^(.*?)\s*\((\d+)\s*pzas?\.?\)\s*$/i);return m?[m[1].trim(),+m[2]]:[t,1]}
+function unirObs(L){const ord=[],cnt={};L.forEach(o=>{const [b,n]=_obsPartes(o);if(!b)return;const k=b.toLowerCase().replace(/\s*([x×*])\s*/g,'x').replace(/ /g,'');if(!(k in cnt)){ord.push([k,b]);cnt[k]=0}cnt[k]+=n});
+  if(!ord.length)return '';const largo=ord.map(([k,b])=>cnt[k]===1?b:`${b} (${cnt[k]} pzas)`).join(' + ');if(largo.length<=MAX_TXT_SAP)return largo;
+  const corto=ord.map(([k,b])=>b.replace(/\s*([x×*])\s*/g,'x')+(cnt[k]>1?`(${cnt[k]})`:'')).join('+');return corto.length<=MAX_TXT_SAP?corto:null}
+function consolidarFilas(F){const out=[],byK={};F.forEach(f=>{const c=String(f.codigo||'').trim();if(!c||f.reserva||f.estado){out.push({...f,ids:[f.id]});return}const k=c+'|'+norm(f.um);
+    if(byK[k]){const g=byK[k];g._o.push(f.obs||'');g._c.push(f.cantidad);g.ids.push(f.id)}else{const g={...f,ids:[f.id],_o:[f.obs||''],_c:[f.cantidad]};byK[k]=g;out.push(g)}});
+  const R=[];out.forEach(g=>{if(!g._o||g._o.length===1){delete g._o;delete g._c;R.push(g);return}const t=unirObs(g._o);const tot=g._c.reduce((a,c)=>a+num(c),0);
+    if(t===null||!(tot>0)){g._o.forEach((o,i)=>R.push({...g,_o:undefined,_c:undefined,obs:o,cantidad:g._c[i],id:g.ids[i],ids:[g.ids[i]]}));return}
+    R.push({...g,_o:undefined,_c:undefined,obs:t||null,cantidad:fmt(tot)})});return R}
 function buildXL(s,solo){const G=Array.isArray(s)?s:[s];s=G[0];const h=s.header,e0=empBy(s.empresaId)||{};
   const C={c1:[],c2:[],c3:[]};G.forEach(x=>{const c=correosSol(x);C.c1.push(...c.c1);C.c2.push(...c.c2);C.c3.push(...c.c3)});C.c1=uniq(C.c1);C.c3=uniq(C.c3);C.c2=uniq(C.c2).filter(m=>!C.c3.includes(m));
   const e={nombre:e0.nombre,correo1:C.c1.join(';'),correo2:C.c2.join(';'),correo3:C.c3.join(';')};const rows=[XL_HEAD];
   const cons=uniq(G.map(x=>String((x.header||{}).consideraciones||'').trim()).filter(Boolean)).join(' / ');const por=uniq(G.map(x=>String(x.createdBy||'').toUpperCase()).filter(Boolean)).join(', ');const prio=G.some(x=>x.prioridad)?'ALTA':'';
-  G.forEach(x=>((G.length===1&&solo)||x.items||[]).forEach(it=>rows.push([asNum(it.codigo),it.desc,it.um,fmt(it.cantidad),it.obs||null,asNum(it.reserva),asNum(it.posicion),(!String(it.codigo||'').trim()?'Sin código':(EST_SAP.includes(it.estado||'')?null:it.estado)||null),h.proyecto,h.sistema,asNum(h.grafo),asNum(h.pos),e.nombre||h.empresaTxt||'',e.correo1||'',e.correo2||'',e.correo3||'',cons,new Date(s.fechaSolicitud),G.map(y=>y.fechaCarga).find(Boolean)||dmy(new Date()),h.nombreActividad||'',ultimaPos(h),por,prio,x.id||''])));
+  let F=[];G.forEach(x=>((G.length===1&&solo)||x.items||[]).forEach(it=>F.push({codigo:String(it.codigo||'').trim(),desc:it.desc,um:it.um,cantidad:fmt(it.cantidad),obs:it.obs||null,reserva:it.reserva,posicion:it.posicion,estado:(!String(it.codigo||'').trim()?'Sin código':(EST_SAP.includes(it.estado||'')?null:it.estado)||null),id:x.id||''})));
+  F=solo?F.map(f=>({...f,ids:[f.id]})):consolidarFilas(F);
+  F.forEach(f=>rows.push([asNum(f.codigo),f.desc,f.um,f.cantidad,f.obs,asNum(f.reserva),asNum(f.posicion),f.estado,h.proyecto,h.sistema,asNum(h.grafo),asNum(h.pos),e.nombre||h.empresaTxt||'',e.correo1||'',e.correo2||'',e.correo3||'',cons,new Date(s.fechaSolicitud),G.map(y=>y.fechaCarga).find(Boolean)||dmy(new Date()),h.nombreActividad||'',ultimaPos(h),por,prio,f.ids.join(';')]));
   const ws=XLSX.utils.aoa_to_sheet(rows,{cellDates:true});for(let r=2;r<=rows.length;r++){const c=ws['R'+r];if(c)c.z='yyyy-mm-dd hh:mm:ss'}
   ws['!cols']=XL_HEAD.map((x,i)=>({wch:[10,36,8,9,14,11,8,8,16,14,10,5,12,26,28,28,40,19,11,34,9,14,10,22][i]}));
   const wb=XLSX.utils.book_new();XLSX.utils.book_append_sheet(wb,ws,'Pedido');return XLSX.write(wb,{type:'array',bookType:'xlsx'})}
@@ -1821,7 +1835,7 @@ async function saveFile(name,data){if(S.dl){try{await S.dl.save({filename:name,d
 
 async function importarSolicitud(){const f=await pickFile('.xlsx,.xls');if(!f)return;let rows;try{rows=await readXL(f)}catch(e){toast(e.message,'bad');return}
   rows=rows.filter(r=>r.codigo!==''||r.textobrevedematerial!=='');if(!rows.length){toast('El archivo no tiene filas de materiales.','bad');return}
-  {const ids=uniq(rows.map(r=>String(r.idsolicitud||'').trim()).filter(Boolean)),ex=ids.filter(id=>(S.solicitudes||[]).some(x=>x.id===id));
+  {const ids=uniq(rows.flatMap(r=>String(r.idsolicitud||'').split(/[;,]/).map(x=>x.trim())).filter(Boolean)),ex=ids.filter(id=>(S.solicitudes||[]).some(x=>x.id===id));
    if(ex.length){S.modal={t:'info',title:'Excel de solicitudes ya registradas',html:`Este Excel corresponde a ${ex.length>1?ex.length+' solicitudes que ya están':'una solicitud que ya está'} en la app${ex.length>1?' (carga agrupada)':''}. Para registrar sus reservas, abra cada solicitud y use <b>Cargar Excel devuelto</b> (el bot lo hace solo desde la carpeta Reservados).<div style="margin-top:10px">${ex.map(id=>{const x=S.solicitudes.find(y=>y.id===id);return `<button class="btn s" data-act="open" data-id="${esc(id)}" style="margin:2px">${esc((x.header||{}).proyecto||'')} · Pos ${esc((x.header||{}).pos||'—')} · ${esc(fdt(x.fechaSolicitud))}</button>`}).join('')}</div>`};render();return}}
   const r0=rows[0];{const e0=embBy(r0.proyecto);if(e0&&estProy(e0)==='Cerrado'){S.modal={t:'info',title:'Proyecto cerrado',html:`El proyecto <b>${esc(e0.nombre)}</b> está cerrado y ya no recibe solicitudes. Cambie su estado en Embarcaciones si necesita reabrirlo.`};render();return}}let empresaId='';const en=String(r0.empresa||'').trim();
   if(en){let e=S.empresas.find(x=>norm(x.nombre)===norm(en));if(!e){const id=newId('empresas');e={id,nombre:en,correo1:cell(r0.correo1),correo2:cell(r0.correo2),correo3:cell(r0.correo3)};const b={...e};delete b.id;await setDoc('empresas/'+id,b).catch(()=>{})}empresaId=e.id}
@@ -2227,12 +2241,12 @@ const CH={
   async embPeriodo(el){const e=S.embarcaciones.find(x=>x.id===el.dataset.id);const b=clone(e);delete b.id;b.periodo=el.value;await setDoc('embarcaciones/'+e.id,b);toast(`${e.nombre}: periodo ${el.value||'sin asignar'}`)},
   async embEstado(el){const e=S.embarcaciones.find(x=>x.id===el.dataset.id);const b=clone(e);delete b.id;b.estado=el.value;await setDoc('embarcaciones/'+e.id,b);toast(`${e.nombre}: proyecto ${el.value.toLowerCase()}`)},
   async resXL(el){const f=el.files[0];if(!f)return;let rows;try{rows=await readXL(f)}catch(e){toast(e.message,'bad');return}const d=S.draft;
-    if(rows.some(r=>String(r.idsolicitud||'').trim())){const n0=rows.length;rows=rows.filter(r=>String(r.idsolicitud||'').trim()===d.id);
+    if(rows.some(r=>String(r.idsolicitud||'').trim())){const n0=rows.length;rows=rows.flatMap(r=>{const ids=String(r.idsolicitud||'').split(/[;,]/).map(x=>x.trim()).filter(Boolean);return ids.filter(x=>x===d.id).map(()=>ids.length>1?{...r,_compartida:ids.length}:r)});
       if(!rows.length){toast('Este Excel no tiene filas de esta solicitud (es de otra carga agrupada).','bad');return}if(rows.length<n0)toast(`Excel agrupado: se toman solo las ${rows.length} filas de esta solicitud.`)}let nR=0,nB=0,nSinNum=0;const used=new Set();const now=nowISO();const noEnc=[];
     const cab=rows.length?Object.keys(rows[0]):[];
     rows.forEach(r=>{const c=String(cell(r.codigo)).trim().replace(/\.0+$/,''),res=colRes(r),p=colPosRes(r),est=colEst(r);if(!c)return;
       const bq=/bloq/i.test(est);const i=d.items.findIndex((it,ix)=>!used.has(ix)&&String(it.codigo).trim()===c&&(bq?!it.reserva:true));if(i<0){noEnc.push(c);return}used.add(i);const it=d.items[i];
-      if(bq){if(!isBloq(it)){setEstSap(it,'Bloqueado');marcarCatalogo(c,'Bloqueado')}nB++;return}
+      if(bq){if(!isBloq(it)){setEstSap(it,'Bloqueado');marcarCatalogo(c,'Bloqueado')}nB++;return}if(r._compartida)it.posCompartida={n:r._compartida,total:String(cell(r.cantidad)),txt:String(cell(r.observaciones))};else delete it.posCompartida;
       const esRes=/reserv/i.test(est);if(!res&&!esRes)return;
       if((it.bloqueo&&it.bloqueo.desde)||it.refId)it.liberadoEn=now;if(isBloq(it)){setEstSap(it,'Reservado');marcarCatalogo(c,'')}
       if(res){it.reserva=res;it.posicion=p||it.posicion||''}else nSinNum++;it.estado=esRes||!est?'Reservado':est;nR++});

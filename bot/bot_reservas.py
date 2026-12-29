@@ -80,7 +80,7 @@ DEF_CFG = {
     'proceso': {'intervalo_minutos': '15', 'exportar': 'si', 'ejecutar_exe': 'no', 'leer_reservados': 'si',
                 'tiempo_max_exe_minutos': '60', 'operador_sap': '', 'espera_respuesta_minutos': '10',
                 'argumentos_exe': '--auto --operador {operador} --espera {espera}', 'reintentar_minutos': '60',
-                'agrupar_solicitudes': 'si', 'juntar_carpetas': 'si', 'procesar_desde': '', 'modo_prueba': 'no', 'zona_horaria': '-5'},
+                'agrupar_solicitudes': 'si', 'juntar_carpetas': 'si', 'consolidar_materiales': 'si', 'procesar_desde': '', 'modo_prueba': 'no', 'zona_horaria': '-5'},
     'red': {'proxy': ''},
     'actividades': {'actualizar': 'no', 'cada_minutos': '60', 'carpeta': r'%USERPROFILE%\OneDrive - Tecnológica de Alimentos S.A\Escritorio\Actividades',
                     'sociedad': 'TA10', 'favorito': 'F00005', 'transaccion': '', 'disposicion_fila': '1', 'ventanas': '3'},
@@ -136,6 +136,7 @@ class Cfg:
         self.exe_args = g('proceso', 'argumentos_exe').replace('{operador}', self.operador or 'AIDROGO').replace('{espera}', str(self.espera)).split()
         self.reintentar = int(float(g('proceso', 'reintentar_minutos') or 0))
         self.agrupar = si('proceso', 'agrupar_solicitudes'); self.juntar = si('proceso', 'juntar_carpetas')
+        self.consolidar = si('proceso', 'consolidar_materiales')
         self.procesar_desde = g('proceso', 'procesar_desde')
         self.prueba = prueba or si('proceso', 'modo_prueba')
         self.tz = timezone(timedelta(hours=float(g('proceso', 'zona_horaria') or -5)))
@@ -578,7 +579,63 @@ def nombre_grupo(sols, tz):
     base = nombre_archivo(sols[0], tz)[:-5]
     return f"{base}_AGRUPADO-{len(sols)}.xlsx" if len(sols) > 1 else base + '.xlsx'
 
-def construir_excel(sols, D, tz, destino):
+MAX_TXT_SAP = 40   # el Reservatron escribe Observaciones en el texto de la posición (RESBD-POTX1: 40 caracteres)
+
+def _obs_partes(obs):
+    """'300 x 300 (2 pzas)' → ('300 x 300', 2). Sin '(N pzas)' cuenta como 1 pieza."""
+    t = re.sub(r'\s+', ' ', str(obs or '')).strip()
+    m = re.match(r'^(.*?)\s*\((\d+)\s*pzas?\.?\)\s*$', t, re.I)
+    return (m.group(1).strip(), int(m.group(2))) if m else (t, 1)
+
+def unir_obs(lista):
+    """Suma los textos de medidas de un mismo material: medidas iguales suman piezas, distintas se unen con '+'.
+    Devuelve None si el texto no entra en el campo de SAP (entonces no se consolida ese material)."""
+    orden, cuenta = [], {}
+    for o in lista:
+        base, n = _obs_partes(o)
+        if not base: continue
+        k = re.sub(r'\s*([x×*])\s*', 'x', base.lower()).replace(' ', '')
+        if k not in cuenta: orden.append((k, base)); cuenta[k] = 0
+        cuenta[k] += n
+    if not orden: return ''
+    largo = ' + '.join(b if cuenta[k] == 1 else f'{b} ({cuenta[k]} pzas)' for k, b in orden)
+    if len(largo) <= MAX_TXT_SAP: return largo
+    corto = '+'.join((re.sub(r'\s*([x×*])\s*', 'x', b) + (f'({cuenta[k]})' if cuenta[k] > 1 else '')) for k, b in orden)
+    return corto if len(corto) <= MAX_TXT_SAP else None
+
+def consolidar_filas(filas):
+    """Junta en UNA posición los materiales con el mismo código y unidad de varias solicitudes (o repetidos):
+    suma la cantidad, une los textos de medidas y guarda en 'ID solicitud' todas las solicitudes que la comparten."""
+    out, por_clave = [], {}
+    for f in filas:
+        cod = str(f['codigo'] or '').strip()
+        if not cod or f.get('reserva') or f.get('estado') not in (None, ''):
+            out.append(dict(f, ids=[f['id']])); continue
+        k = (cod, norm(f.get('um')))
+        if k in por_clave:
+            g = por_clave[k]
+            g['_obs'].append(f.get('obs') or ''); g['_cant'].append(f.get('cantidad')); g['ids'].append(f['id']); g['_n'] += 1
+        else:
+            g = dict(f, ids=[f['id']], _obs=[f.get('obs') or ''], _cant=[f.get('cantidad')], _n=1)
+            por_clave[k] = g; out.append(g)
+    res = []
+    for g in out:
+        if g.get('_n', 1) == 1:
+            g.pop('_obs', None); g.pop('_cant', None); g.pop('_n', None); res.append(g); continue
+        txt = unir_obs(g['_obs'])
+        try:
+            total = sum(float(str(c).replace(',', '.')) for c in g['_cant'] if str(c or '').strip())
+        except ValueError:
+            total = None
+        if txt is None or total is None:   # no entra en SAP o cantidad rara: se dejan separadas
+            for o, c, i in zip(g['_obs'], g['_cant'], g['ids']):
+                res.append({**{k: v for k, v in g.items() if not k.startswith('_')}, 'obs': o, 'cantidad': c, 'id': i, 'ids': [i]})
+            continue
+        res.append({**{k: v for k, v in g.items() if not k.startswith('_')}, 'obs': txt or None, 'cantidad': fmt(total),
+                    'ids': g['ids'], 'nfilas': g['_n']})   # un ID por cada fila juntada (se repite si la solicitud la pedía 2 veces)
+    return res
+
+def construir_excel(sols, D, tz, destino, consolidar=True):
     """Mismo contenido que buildXL() de la app (hoja 'Pedido'). Con varias solicitudes (agrupadas: mismo grafo,
     Pos. y contrata) se arma UNA sola carga: los datos de cabecera de la fila 2 (los que usa el Reservatron) reúnen
     los de todas, y cada fila lleva en 'ID solicitud' a qué solicitud pertenece, para devolverle su reserva."""
@@ -593,18 +650,23 @@ def construir_excel(sols, D, tz, destino):
     prio = 'ALTA' if any(s.get('prioridad') for s in sols) else ''
     fsol = fecha_local(s0.get('fechaSolicitud'), tz)
     fcar = next((s.get('fechaCarga') for s in sols if s.get('fechaCarga')), None) or dmy(datetime.now(tz))
-    wb = openpyxl.Workbook(); ws = wb.active; ws.title = 'Pedido'
-    ws.append(XL_HEAD)
+    filas = []
     for s in sols:
-        h = s.get('header') or {}
         for it in s.get('items') or []:
             est = it.get('estado') or ''
-            ws.append([as_num(it.get('codigo')), it.get('desc'), it.get('um'), fmt(it.get('cantidad')), it.get('obs') or None,
-                       as_num(it.get('reserva')), as_num(it.get('posicion')), ('Sin código' if not str(it.get('codigo') or '').strip() else (None if est in EST_SAP else est)),
-                       h0.get('proyecto'), h0.get('sistema'), as_num(h0.get('grafo')), as_num(h0.get('pos')),
-                       e.get('nombre') or h0.get('empresaTxt') or '', ';'.join(C1), ';'.join(C2), ';'.join(C3),
-                       cons, fsol, fcar, h0.get('nombreActividad') or h.get('nombreActividad') or '',
-                       D.ultima_pos(h0), pedidos, prio, s.get('id') or ''])
+            filas.append({'codigo': str(it.get('codigo') or '').strip(), 'desc': it.get('desc'), 'um': it.get('um'), 'cantidad': fmt(it.get('cantidad')),
+                          'obs': it.get('obs') or None, 'reserva': it.get('reserva'), 'posicion': it.get('posicion'),
+                          'estado': ('Sin código' if not str(it.get('codigo') or '').strip() else (None if est in EST_SAP else est)), 'id': s.get('id') or ''})
+    filas = consolidar_filas(filas) if consolidar else [dict(f, ids=[f['id']]) for f in filas]
+    wb = openpyxl.Workbook(); ws = wb.active; ws.title = 'Pedido'
+    ws.append(XL_HEAD)
+    for f in filas:
+        ws.append([as_num(f['codigo']), f['desc'], f['um'], f['cantidad'], f['obs'],
+                   as_num(f['reserva']), as_num(f['posicion']), f['estado'],
+                   h0.get('proyecto'), h0.get('sistema'), as_num(h0.get('grafo')), as_num(h0.get('pos')),
+                   e.get('nombre') or h0.get('empresaTxt') or '', ';'.join(C1), ';'.join(C2), ';'.join(C3),
+                   cons, fsol, fcar, h0.get('nombreActividad') or '',
+                   D.ultima_pos(h0), pedidos, prio, ';'.join(f['ids'])])
     for r in range(2, ws.max_row + 1):
         ws.cell(r, 18).number_format = 'yyyy-mm-dd hh:mm:ss'
     for i, w in enumerate(XL_WCH, 1):
@@ -758,6 +820,10 @@ def aplicar_reservas(s, rows):
         if is_bloq(it): set_est_sap(it, 'Reservado')
         if res: it['reserva'] = res; it['posicion'] = p or it.get('posicion') or ''
         else: nSin += 1
+        if r.get('_compartida'):
+            it['posCompartida'] = {'n': r['_compartida'], 'total': str(r.get('cantidad') or ''), 'txt': str(r.get('observaciones') or '')}
+        elif it.get('posCompartida'):
+            it.pop('posCompartida', None)
         it['estado'] = 'Reservado' if (es_res or not est) else est
         nR += 1
     if items and all(tiene_res(i) or is_bloq(i) for i in items) and any(tiene_res(i) for i in items) and s.get('estado') in EN_CURSO:
@@ -892,7 +958,7 @@ class Bot:
                 info = None
             if not ya:
                 os.makedirs(sol_dir, exist_ok=True)
-                construir_excel(miembros, D, self.c.tz, destino)
+                construir_excel(miembros, D, self.c.tz, destino, self.c.consolidar)
             caidas = []
             for s in miembros:
                 guardada = False
@@ -1106,8 +1172,9 @@ class Bot:
                 # Excel agrupado (o con columna 'ID solicitud'): cada fila vuelve a SU solicitud
                 por_id = {}
                 for r in rows:
-                    rid = str(r.get('idsolicitud') or '').strip()
-                    if rid: por_id.setdefault(rid, []).append(r)
+                    ids = [x.strip() for x in re.split(r'[;,]', str(r.get('idsolicitud') or '')) if x.strip()]
+                    for rid in ids:   # posición consolidada: la misma reserva/posición vale para cada solicitud que la comparte
+                        por_id.setdefault(rid, []).append(dict(r, _compartida=len(ids)) if len(ids) > 1 else r)
                 if por_id and all(str(r.get('idsolicitud') or '').strip() for r in rows):
                     partes = []
                     for rid, rr in por_id.items():
