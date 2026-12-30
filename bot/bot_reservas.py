@@ -490,8 +490,8 @@ DEF_DISENO = ['aidrogo@tasa.com.pe', 'onavarro@tasa.com.pe', 'hcuellar@tasa.com.
 CARGO_ALERTA = 'Encargado de diseño'
 XL_HEAD = ['Código', 'Texto breve de material', 'Un. medida de entrada', 'Cantidad', 'Observaciones', 'Reserva', 'Posición', 'Estado',
            'Proyecto', 'Sistema', 'Grafo', 'Pos.', 'Empresa', 'Correo 1', 'Correo 2', 'Correo 3', 'Consideraciones', 'Fecha solicitud',
-           'Fecha de carga', 'Nombre de actividad', 'Última Pos.', 'Solicitado por', 'Prioridad', 'ID solicitud']
-XL_WCH = [10, 36, 8, 9, 14, 11, 8, 8, 16, 14, 10, 5, 12, 26, 28, 28, 40, 19, 11, 34, 9, 14, 10, 22]
+           'Fecha de carga', 'Nombre de actividad', 'Última Pos.', 'Solicitado por', 'Prioridad', 'ID solicitud', 'Lote']
+XL_WCH = [10, 36, 8, 9, 14, 11, 8, 8, 16, 14, 10, 5, 12, 26, 28, 28, 40, 19, 11, 34, 9, 14, 10, 22, 14]
 
 def tiene_res(it): return bool(it.get('reserva')) or bool(re.match(r'^reserv', str(it.get('estado') or ''), re.I))
 def is_bloq(it): return it.get('estado') in ('Bloqueado', 'Desbloqueo solicitado', 'Desbloqueado') and not it.get('reserva')
@@ -611,7 +611,7 @@ def consolidar_filas(filas):
         cod = str(f['codigo'] or '').strip()
         if not cod or f.get('reserva') or f.get('estado') not in (None, ''):
             out.append(dict(f, ids=[f['id']])); continue
-        k = (cod, norm(f.get('um')))
+        k = (cod.upper(), norm(f.get('um')), str(f.get('lote') or '').upper())   # un lote distinto (BSU) va en su propia posición
         if k in por_clave:
             g = por_clave[k]
             g['_obs'].append(f.get('obs') or ''); g['_cant'].append(f.get('cantidad')); g['ids'].append(f['id']); g['_n'] += 1
@@ -656,7 +656,8 @@ def construir_excel(sols, D, tz, destino, consolidar=True):
             est = it.get('estado') or ''
             filas.append({'codigo': str(it.get('codigo') or '').strip(), 'desc': it.get('desc'), 'um': it.get('um'), 'cantidad': fmt(it.get('cantidad')),
                           'obs': it.get('obs') or None, 'reserva': it.get('reserva'), 'posicion': it.get('posicion'),
-                          'estado': ('Sin código' if not str(it.get('codigo') or '').strip() else (None if est in EST_SAP else est)), 'id': s.get('id') or ''})
+                          'estado': ('Sin código' if not str(it.get('codigo') or '').strip() else (None if est in EST_SAP else est)), 'id': s.get('id') or '',
+                          'lote': str(it.get('lote') or '').strip()})
     filas = consolidar_filas(filas) if consolidar else [dict(f, ids=[f['id']]) for f in filas]
     wb = openpyxl.Workbook(); ws = wb.active; ws.title = 'Pedido'
     ws.append(XL_HEAD)
@@ -666,7 +667,7 @@ def construir_excel(sols, D, tz, destino, consolidar=True):
                    h0.get('proyecto'), h0.get('sistema'), as_num(h0.get('grafo')), as_num(h0.get('pos')),
                    e.get('nombre') or h0.get('empresaTxt') or '', ';'.join(C1), ';'.join(C2), ';'.join(C3),
                    cons, fsol, fcar, h0.get('nombreActividad') or '',
-                   D.ultima_pos(h0), pedidos, prio, ';'.join(f['ids'])])
+                   D.ultima_pos(h0), pedidos, prio, ';'.join(f['ids']), f.get('lote') or None])
     for r in range(2, ws.max_row + 1):
         ws.cell(r, 18).number_format = 'yyyy-mm-dd hh:mm:ss'
     for i, w in enumerate(XL_WCH, 1):
@@ -807,7 +808,7 @@ def aplicar_reservas(s, rows):
         if not c: continue
         res, p, est = col_res(r), col_pos_res(r), col_est(r)
         bq = bool(re.search('bloq', est, re.I))
-        i = next((ix for ix, it in enumerate(items) if ix not in used and str(it.get('codigo') or '').strip() == c and (not it.get('reserva') if bq else True)), -1)
+        i = next((ix for ix, it in enumerate(items) if ix not in used and str(it.get('codigo') or '').strip().upper() == c.upper() and (not it.get('reserva') if bq else True)), -1)
         if i < 0: noenc.append(c); continue
         used.add(i); it = items[i]
         if bq:

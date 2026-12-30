@@ -296,7 +296,7 @@ const DEF_TPL=[
   {id:'acero_kg',nombre:'Plancha de acero — peso',um:'KG',inputs:['L','A','N'],formula:'N*L*A*(E/1000)*7850',consts:{E:6}},
   {id:'junta_kg',nombre:'Junta/anillo — peso por diámetro',um:'KG',inputs:['D','N'],formula:'N*PI*D*KGM',consts:{KGM:0.05}},
 ];
-const XL_HEAD=['Código','Texto breve de material','Un. medida de entrada','Cantidad','Observaciones','Reserva','Posición','Estado','Proyecto','Sistema','Grafo','Pos.','Empresa','Correo 1','Correo 2','Correo 3','Consideraciones','Fecha solicitud','Fecha de carga','Nombre de actividad','Última Pos.','Solicitado por','Prioridad','ID solicitud'];
+const XL_HEAD=['Código','Texto breve de material','Un. medida de entrada','Cantidad','Observaciones','Reserva','Posición','Estado','Proyecto','Sistema','Grafo','Pos.','Empresa','Correo 1','Correo 2','Correo 3','Consideraciones','Fecha solicitud','Fecha de carga','Nombre de actividad','Última Pos.','Solicitado por','Prioridad','ID solicitud','Lote'];
 /* Última Pos. del grafo según el listado de actividades de la embarcación (el Reservatron la usa para ubicar los nodos nuevos) */
 function ultimaPos(h){const e=embBy(h.proyecto);if(!e)return null;const g=String(h.grafo||'').replace(/\D/g,'');
   const s=(e.sistemas||[]).find(x=>g&&String(x.grafo||'').replace(/\D/g,'')===g)||(e.sistemas||[]).find(x=>norm(x.nombre)===norm(h.sistema));
@@ -631,7 +631,7 @@ function revisar(s){const I=[],h=s.header||{};const pre=['Borrador','Observada']
   (s.items||[]).forEach((it,i)=>{const tag=`Ítem ${i+1} (${it.codigo||'REF'} ${String(it.desc||'').slice(0,28)})`;
     if(!it.codigo){I.push({n:pre?'aviso':'error',m:`${tag}: material referencial sin código SAP${pre?' (el planificador le asignará el código)':''}.`,fix:can('editar_mat')?{k:'asignarRef',i,l:'Asignar código'}:null});}
     const m=matBy(it.codigo);
-    if(it.codigo&&!m&&!it.bsu)I.push({n:'aviso',m:`${tag}: el código no está en el catálogo.`,fix:can('editar_mat')?{k:'addMat',i,l:'Agregar al catálogo'}:null});
+    if(it.codigo&&!m&&!it.bsu&&!it.lote&&!it.bsuDe)I.push({n:'aviso',m:`${tag}: el código no está en el catálogo.`,fix:can('editar_mat')?{k:'addMat',i,l:'Agregar al catálogo'}:null});
     if(m&&m.um&&it.um&&m.um!==it.um)I.push({n:'aviso',m:`${tag}: UM "${it.um}" distinta al catálogo (${m.um}).`,fix:{k:'setUm',i,v:m.um,l:'Usar '+m.um}});
     const q=num(it.cantidad);
     if(!(q>0))I.push({n:'error',m:`${tag}: cantidad vacía o no válida.`});
@@ -679,6 +679,7 @@ function vDetalle(){const s=S.draft;if(!s)return '<div class="empty">Seleccione 
     ${(()=>{const armando=ed&&(S.isNew||['Borrador','Observada'].includes(s.estado));if(!armando&&!s.prioridad)return '';
       return `<label style="margin-top:10px;display:flex;align-items:center;gap:8px;padding:8px 10px;border:1px solid ${s.prioridad?'#f0b35c':'var(--line)'};border-radius:10px;background:${s.prioridad?'#fff4e0':'transparent'};color:${s.prioridad?'#8a4b00':'inherit'};cursor:${armando?'pointer':'default'};font-weight:600"><input type="checkbox" data-ch="prioridadChk" ${s.prioridad?'checked':''} ${armando?'':'disabled'} style="width:auto;margin:0"> ⚡ Solicitud prioritaria <span class="small muted" style="font-weight:400">${armando?'(máx. 3 por empresa · el bot la carga antes que las demás)':'· marcada al armar la lista'}</span></label>`})()}</div></div>
 </div>
+  ${s.bsuDe?`<div class="card" style="border-left:5px solid #17a589"><div class="row"><span>♻ Solicitud generada para cargar material como <b>BSU</b> (con lote) de una solicitud anterior${s.bsuDe.fechaOriginal?' (del '+esc(fdt(s.bsuDe.fechaOriginal))+')':''}. Al quedar reservada, la nueva reserva / posición reemplaza a la del material original.</span><div style="flex:1"></div><button class="btn s" data-act="open" data-id="${esc(s.bsuDe.sol)}">Ver solicitud original</button></div></div>`:''}
   ${s.recargaDe?`<div class="card" style="border-left:5px solid #2f6fd6"><div class="row"><span>🔄 Solicitud generada para cargar código(s) <b>desbloqueado(s)</b> de una solicitud anterior${s.recargaDe.fechaOriginal?' (del '+esc(fdt(s.recargaDe.fechaOriginal))+')':''}. Al quedar reservada, la reserva vuelve a la original.</span><div style="flex:1"></div><button class="btn s" data-act="open" data-id="${esc(s.recargaDe.sol)}">Ver solicitud original</button></div></div>`:''}
   <div class="card"><div class="row" style="margin-bottom:10px"><h2 style="margin:0">Materiales (${(s.items||[]).length})</h2><div style="flex:1"></div>
    ${(s.items||[]).some(i=>i.reserva)?`<button class="btn" data-act="copiarRes" title="Copia solo Reserva y Posición, una fila por material, para pegar en Excel">📋 Copiar reserva / pos</button><button class="btn" data-act="xlRes">⬇ Excel</button>`:''}
@@ -687,7 +688,7 @@ function vDetalle(){const s=S.draft;if(!s)return '<div class="empty">Seleccione 
    ${ed?`<div style="position:relative;margin-bottom:12px"><input id="msearch" data-live="1" placeholder="Buscar material: código, texto o comodines (ej. pl*12*, tub* 1/2*)…" autocomplete="off"><div id="mresults"></div></div>`:''}
    ${(s.items||[]).length?`<div class="scroll"><table class="rs"><thead><tr><th>#</th>${ed||reservaEd?'<th></th>':''}<th>Código</th><th>Descripción</th><th>UM</th><th>Cantidad</th><th>Observaciones</th>${verRes?'<th>Reserva</th><th>Posición</th><th>Estado SAP</th>':''}</tr></thead><tbody>
    ${s.items.map((it,i)=>{const m=matBy(it.codigo),ref=!!it.refId&&!it.codigo;return `<tr><td data-l="#">${i+1}</td>${ed||reservaEd?`<td data-l="" style="white-space:nowrap">${ed?`<button class="btn s" data-act="editItem" data-i="${i}" title="Cambiar código o cantidad">✏</button> <button class="btn s d" data-act="delItemQ" data-i="${i}" title="Eliminar este material">🗑</button>`:''}${reservaEd&&it.reserva&&!S.isNew?` <button class="btn s" data-act="bsuModal" data-i="${i}" title="Almacén lo entrega como BSU: registrar el nuevo código / posición y avisar a la contrata">♻</button>`:''}</td>`:''}
-    <td data-l="Código" class="mono">${ref?'<span class="chip ref">REFERENCIAL</span>':esc(it.codigo)}${it.bsu?`<div><span class="chip bsu" title="Cambiado a BSU el ${esc(fdt(it.bsu.en))}${it.bsu.nota?' · '+esc(it.bsu.nota):''}">♻ BSU</span></div>`:''}</td>
+    <td data-l="Código" class="mono">${ref?'<span class="chip ref">REFERENCIAL</span>':esc(it.codigo)}${it.bsu?`<div><span class="chip bsu" title="Cambiado a BSU el ${esc(fdt(it.bsu.en))}${it.bsu.nota?' · '+esc(it.bsu.nota):''}">♻ BSU</span></div>`:''}${it.lote?`<div class="small" style="color:#0b5345">Lote <b class="mono">${esc(it.lote)}</b></div>`:''}${it.bsuPend?`<div><span class="chip bsu" style="opacity:.85" title="Se generó una solicitud validada para cargarlo como BSU">♻ BSU en carga · ${esc(it.bsuPend.codigo)}</span><div class="small muted">lote ${esc(it.bsuPend.lote)}</div></div>`:''}</td>
     <td data-l="Descripción">${esc(it.desc)}${it.fotoId?` <button class="btn s" data-act="verFoto" data-id="${esc(it.fotoId)}">📷</button>`:''}${it.espec?`<div class="small muted">${esc(it.espec)}</div>`:''}</td>
     <td data-l="UM">${ed&&!m&&it.codigo&&can('validar')?`<select data-b="draft.items.${i}.um">${umOpts(it.um)}</select>`:`<b>${esc(it.um)}</b>`}</td>
     <td data-l="Cantidad"><div class="row" style="flex-wrap:nowrap">${ed?`<input class="mono" style="width:90px" data-b="draft.items.${i}.cantidad" value="${esc(it.cantidad)}" inputmode="decimal">`:`<b class="mono">${esc(it.cantidad)}</b>`}${ed&&m&&m.calc?`<button class="btn s" data-act="calcItem" data-i="${i}" title="Calcular por medidas">📐</button>`:''}</div></td>
@@ -1057,6 +1058,8 @@ function vBloqueos(){const ed=can('reserva')||can('validar');const f=S.bqF||'';l
   ${Object.keys(porCod).length?`<div class="card"><h2>Códigos bloqueados (${Object.keys(porCod).length})</h2><div class="row">${Object.entries(porCod).sort((a,b)=>b[1].dias-a[1].dias).map(([k,v])=>`<span class="chip" style="background:${v.dias>3?'#fbdcd8;color:#7d1a10':'#fde7bf;color:#6b4300'};font-weight:600" title="${esc(v.desc)}">🔒 ${esc(k)} · ${v.n} solicitud(es) · ${v.dias} día(s)</span>`).join('')}</div></div>`:''}
   <div class="card"><h2>🔒 Bloqueados en SAP (${L.length})</h2>${ed?'<p class="small muted" style="margin-top:-6px">Marque <b>Solicitud de desbloqueo enviada</b> cuando pida el desbloqueo. Cuando el código ya esté desbloqueado y cargado, escriba su <b>reserva y posición</b> y pulse <b>Cargar</b>: la contrata lo verá al instante.</p>':'<p class="small muted" style="margin-top:-6px">Estos materiales están bloqueados en SAP. Diseño gestiona su desbloqueo; cuando tengan reserva le avisaremos aquí.</p>'}
    ${L.length?`<div class="scroll"><table class="rs"><thead><tr><th>Días</th><th>Código</th><th>Descripción</th><th>Embarcación / Pos.</th>${ed?'<th>Empresa</th>':''}<th>Estado</th><th>Nota / ticket</th>${ed?'<th>Reserva / Pos.</th>':''}<th></th></tr></thead><tbody>${L.map(fila).join('')}</tbody></table></div>`:'<div class="empty">No hay códigos bloqueados pendientes. 👍</div>'}</div>
+  ${(()=>{const BP=bsuPendTodas();return BP.length?`<div class="card"><h2>♻ BSU enviados a carga (${BP.length})</h2><p class="small muted" style="margin-top:-6px">Se generó una solicitud validada con el código BSU y su lote; cuando quede reservada, la nueva reserva / posición pasa al material original.</p>
+   <div class="scroll"><table class="rs"><thead><tr><th>Antes</th><th>BSU · Lote</th><th>Embarcación / Pos.</th><th>Solicitud BSU</th><th></th></tr></thead><tbody>${BP.map(({s,it,n})=>`<tr><td data-l="Antes" class="mono">${esc(it.codigo)} <span class="small muted">${esc(it.reserva||'')}/${esc(it.posicion||'')}</span><div class="small" style="font-family:inherit">${esc(it.desc)}</div></td><td data-l="BSU" class="mono"><b>${esc(it.bsuPend.codigo)}</b><div class="small">lote ${esc(it.bsuPend.lote)}</div></td><td data-l="Embarcación">${esc(s.header.proyecto||'—')} · Pos ${esc(s.header.pos||'—')}</td><td data-l="Solicitud BSU">${n?chip(estadoEf(n)):'<span class="muted">—</span>'}<div class="small muted">${esc(fdt(it.bsuPend.en))}</div></td><td><div class="row" style="flex-wrap:nowrap">${n?`<button class="btn s p" data-act="open" data-id="${esc(n.id)}">Ver BSU</button>`:''}<button class="btn s" data-act="open" data-id="${esc(s.id)}">Original</button></div></td></tr>`).join('')}</tbody></table></div></div>`:''})()}
   ${(()=>{const RC=recargasTodas();return RC.length?`<div class="card"><h2>🔄 Desbloqueados enviados a carga (${RC.length})</h2><p class="small muted" style="margin-top:-6px">Se generó una nueva solicitud validada para cargarlos; cuando quede reservada, la reserva y posición aparecerán aquí y en la solicitud original.</p>
    <div class="scroll"><table class="rs"><thead><tr><th>Código</th><th>Descripción</th><th>Embarcación / Pos.</th><th>Nueva solicitud</th><th></th></tr></thead><tbody>${RC.map(({s,it,n})=>`<tr><td data-l="Código" class="mono">${esc(it.codigo)}</td><td data-l="Descripción">${esc(it.desc)}<div class="small muted">${esc(it.cantidad)} ${esc(it.um)}</div></td><td data-l="Embarcación">${esc(s.header.proyecto||'—')} · Pos ${esc(s.header.pos||'—')}</td><td data-l="Nueva solicitud">${n?chip(n.estado):'<span class="muted">—</span>'}<div class="small muted">${esc(fdt(it.recarga.en))}</div></td><td><div class="row" style="flex-wrap:nowrap">${n?`<button class="btn s p" data-act="open" data-id="${esc(n.id)}">Ver nueva</button>`:''}<button class="btn s" data-act="open" data-id="${esc(s.id)}">Original</button></div></td></tr>`).join('')}</tbody></table></div></div>`:''})()}
   <div class="card"><h2>❔ Materiales sin código SAP (${R.length})</h2><p class="small muted" style="margin-top:-6px">${ed?'Asigne el código en Materiales → Referenciales pendientes (o desde la solicitud).':'Materiales que pidió sin código: Diseño les asigna el código y luego la reserva.'}</p>
@@ -1411,17 +1414,45 @@ function bsuBanner(){if(can('reserva')||can('validar'))return '';const v=bsuVist
   return `<div class="bsubox" style="margin-bottom:12px;display:flex;gap:10px;align-items:center;flex-wrap:wrap;font-size:14px">♻ <span><b>${L.length}</b> material(es) de sus pedidos <b>se atenderán como BSU</b> (bien de segundo uso): la reserva anterior se eliminó y tienen <b>nueva reserva / posición</b>. ${L.slice(0,3).map(x=>`<span class="mono">${esc((x.it.bsu.anterior||{}).codigo||x.it.codigo)}</span> → <b class="mono">${esc(x.it.codigo)} · ${esc(x.it.reserva)}/${esc(x.it.posicion)}</b>`).join(' · ')}${L.length>3?' …':''}</span><div style="flex:1"></div><button class="btn s" data-act="go" data-v="bloqueos">Ver</button><button class="btn s" data-act="bsuVisto">Entendido</button></div>`}
 function bsuItem(M){const s=M.sid?S.solicitudes.find(x=>x.id===M.sid):S.draft;return s&&s.items[M.i]}
 function mBSU(M){const it=bsuItem(M),v=M.v;if(!it)return '<p>No se encontró el material.</p><div class="mfoot"><button class="btn" data-act="closeM">Cerrar</button></div>';
-  return `<h2>♻ Cambiar a BSU (bien de segundo uso)</h2><p class="small muted" style="margin-top:-8px">Úselo cuando almacén atienda el material como BSU y en SAP ya eliminó la reserva original y cargó el BSU con una <b>nueva posición</b>. La contrata verá una alerta en la app.</p>
-  <div class="card" style="margin:0 0 12px;background:#f8fafc"><div class="small muted">Actual</div><b class="mono">${esc(it.codigo)}</b> ${esc(it.desc)} · ${esc(it.cantidad)} ${esc(it.um)}<div>Reserva <b class="mono">${esc(it.reserva)}</b> / Pos. <b class="mono">${esc(it.posicion||'—')}</b></div></div>
+  const bot=v.modo!=='manual';const tab=(k,t)=>`<button class="btn s ${v.modo===k||(k==='bot'&&bot)?'p':''}" data-act="bsuModo" data-v="${k}">${t}</button>`;
+  return `<h2>♻ Atender como BSU (bien de segundo uso)</h2>
+  <div class="card" style="margin:0 0 12px;background:#f8fafc"><div class="small muted">Material actual</div><b class="mono">${esc(it.codigo)}</b> ${esc(it.desc)} · ${esc(it.cantidad)} ${esc(it.um)}<div>Reserva <b class="mono">${esc(it.reserva||'—')}</b> / Pos. <b class="mono">${esc(it.posicion||'—')}</b></div></div>
+  <div class="row" style="gap:6px;margin-bottom:10px">${tab('bot','🤖 Cargar con el bot')}${tab('manual','✍ Ya lo cargué en SAP')}</div>
+  ${bot?`<p class="small muted" style="margin-top:0">Se genera una <b>solicitud ya validada</b> con el código BSU y su <b>lote</b>; el bot la carga en SAP (mismo grafo y Pos.) y, al quedar reservada, la nueva reserva / posición reemplaza a la actual y la contrata ve la alerta. <b>Recuerde eliminar en SAP la posición original.</b></p>`:`<p class="small muted" style="margin-top:0">Úselo si en SAP ya eliminó la reserva original y cargó el BSU con una <b>nueva posición</b>.</p>`}
   <div class="grid g2">
-   <div><label>Código BSU</label><input class="mono" data-b="modal.v.codigo" value="${esc(v.codigo)}"><div class="small muted">Si el BSU tiene otro código en SAP, cámbielo.</div></div>
+   <div><label>Código BSU *</label><input class="mono" data-b="modal.v.codigo" value="${esc(v.codigo)}" placeholder="BSU-002026" style="text-transform:uppercase"></div>
+   <div><label>Lote *</label><input class="mono" data-b="modal.v.lote" value="${esc(v.lote)}" placeholder="UI26001401" style="text-transform:uppercase"></div>
    <div><label>Cantidad</label><input class="mono" data-b="modal.v.cantidad" value="${esc(v.cantidad)}" inputmode="decimal"></div>
-   <div style="grid-column:1/-1"><label>Descripción</label><input data-b="modal.v.desc" value="${esc(v.desc)}"></div>
-   <div><label>Reserva</label><input class="mono" data-b="modal.v.reserva" value="${esc(v.reserva)}"></div>
-   <div><label>Nueva posición *</label><input class="mono" data-b="modal.v.posicion" value="${esc(v.posicion)}" placeholder="Pos. del BSU"></div>
+   <div><label>Descripción</label><input data-b="modal.v.desc" value="${esc(v.desc)}"></div>
+   ${bot?'':`<div><label>Reserva</label><input class="mono" data-b="modal.v.reserva" value="${esc(v.reserva)}"></div>
+   <div><label>Nueva posición *</label><input class="mono" data-b="modal.v.posicion" value="${esc(v.posicion)}" placeholder="Pos. del BSU"></div>`}
    <div style="grid-column:1/-1"><label>Nota (opcional)</label><input data-b="modal.v.nota" value="${esc(v.nota)}" placeholder="Ej. almacén entrega BSU, vale 1234"></div></div>
-  <label style="display:flex;gap:8px;align-items:center;font-weight:500;margin-top:10px"><input type="checkbox" style="width:auto" data-b="modal.v.avisar" ${v.avisar?'checked':''}> Preparar correo para avisar a la contrata</label>
-  <div class="mfoot"><button class="btn" data-act="closeM">Cancelar</button><button class="btn p" data-act="bsuOK">Guardar cambio a BSU</button></div>`}
+  ${bot?'':`<label style="display:flex;gap:8px;align-items:center;font-weight:500;margin-top:10px"><input type="checkbox" style="width:auto" data-b="modal.v.avisar" ${v.avisar?'checked':''}> Preparar correo para avisar a la contrata</label>`}
+  <div class="mfoot"><button class="btn" data-act="closeM">Cancelar</button><button class="btn p" data-act="bsuOK">${bot?'Generar solicitud validada BSU':'Guardar cambio a BSU'}</button></div>`}
+const CONS_BSU='Material atendido como BSU (bien de segundo uso)';
+async function crearBSU(sid,i,v){const s=solById(sid);if(!s)throw new Error('No se encontró la solicitud');const it=s.items[i];
+  const id=newId('solicitudes'),now=nowISO(),h=clone(s.header||{});h.consideraciones=CONS_BSU;
+  const cod=String(v.codigo).trim().toUpperCase(),lote=String(v.lote).trim().toUpperCase();
+  const ant={codigo:it.codigo||'',desc:it.desc||'',cantidad:it.cantidad||'',um:it.um||'',reserva:it.reserva||'',posicion:it.posicion||''};
+  const n={id,estado:'Validada',header:h,empresaId:s.empresaId||'',createdBy:s.createdBy||S.cuenta,fechaSolicitud:now,enviadaEn:now,updatedAt:now,
+    items:[{codigo:cod,desc:String(v.desc||'').trim()||it.desc,um:it.um,cantidad:String(v.cantidad||'').trim()||it.cantidad,obs:'',lote,reserva:'',posicion:'',bsuDe:{sol:s.id,i,anterior:ant}}],
+    bsuDe:{sol:s.id,items:[i],fechaOriginal:s.fechaSolicitud||''},historial:[]};
+  if(s.periodo)n.periodo=s.periodo;if(s.prioridad)n.prioridad=true,n.prioridadEn=now;
+  hist(n,`Creada para cargar como BSU ${cod} (lote ${lote}) el material ${ant.codigo} de la solicitud del ${fdt(s.fechaSolicitud)}`);hist(n,'Cambió estado a '+labEst('Validada'));
+  await setDoc('solicitudes/'+id,n);
+  const c=clone(s);c.items[i].bsuPend={sol:id,codigo:cod,lote,en:now,por:S.cuenta,nota:String(v.nota||'').trim()};
+  hist(c,`♻ Material ${ant.codigo} se atenderá como BSU ${cod} (lote ${lote}): se generó la solicitud validada ${id} para cargarlo`);c.updatedAt=now;
+  const b=clone(c);delete b.id;await setDoc('solicitudes/'+s.id,b);return id}
+function bsuPendTodas(){const out=[];visibles(false).forEach(s=>{if(s.estado==='Anulada')return;(s.items||[]).forEach((it,i)=>{if(it.bsuPend)out.push({s,it,i,n:S.solicitudes.find(x=>x.id===it.bsuPend.sol)})})});return out}
+/* Cuando la solicitud BSU queda reservada, el material original pasa a BSU con la nueva reserva / posición */
+const _bsuSync=new Set();
+function syncBSU(){if(!(can('reserva')||can('validar')))return;
+  bsuPendTodas().forEach(({s,it,i,n})=>{if(!n)return;const r=(n.items||[]).find(x=>x.bsuDe&&x.bsuDe.sol===s.id&&+x.bsuDe.i===i&&x.reserva&&x.posicion)||(n.items||[]).find(x=>String(x.codigo).toUpperCase()===String(it.bsuPend.codigo).toUpperCase()&&x.reserva&&x.posicion);if(!r)return;
+    const k=s.id+'_'+i+'_'+r.reserva+'_'+r.posicion;if(_bsuSync.has(k))return;_bsuSync.add(k);const P=it.bsuPend;
+    guardarItemSol(s.id,i,x=>{const ant={codigo:x.codigo||'',desc:x.desc||'',cantidad:x.cantidad||'',reserva:x.reserva||'',posicion:x.posicion||''};
+        x.bsu={en:nowISO(),por:P.por||S.cuenta,nota:P.nota||'',anterior:ant,lote:r.lote||P.lote,sol:n.id};x.codigo=String(r.codigo);x.desc=r.desc||x.desc;x.cantidad=r.cantidad||x.cantidad;x.lote=r.lote||P.lote;
+        x.reserva=String(r.reserva);x.posicion=String(r.posicion);x.estado='Reservado';delete x.bsuPend},
+      `♻ Cargado como BSU ${r.codigo} (lote ${r.lote||P.lote}) en la solicitud ${n.id}: reserva ${r.reserva} / pos ${r.posicion} (antes ${it.codigo} ${it.reserva||'—'}/${it.posicion||'—'})`).catch(()=>_bsuSync.delete(k))})}
 function mAvisoBSU(M){const C=correosSol(M.s);const h=M.s.header;const lineas=M.items.map(it=>{const a=it.bsu.anterior||{};return `- Antes: ${a.codigo||''} ${a.desc||''} — Reserva ${a.reserva||'—'} / Pos. ${a.posicion||'—'} (ELIMINADA)
   Ahora (BSU): ${it.codigo} ${it.desc} — ${it.cantidad} ${it.um}: Reserva ${it.reserva} / Pos. ${it.posicion}`}).join('\n');
   const n={para:C.c1,cc:C.c2,asunto:`Material atendido como BSU — ${h.proyecto||''} / Pos. ${h.pos||''}`,cuerpo:`Estimados:
@@ -1603,7 +1634,7 @@ function retrasoCard(){if(!can('validar'))return '';const L=retrasadas();if(!L.l
 function periodoEmb(nombre){const e=embBy(nombre);return (e&&e.periodo)||''}
 
 /* ============ Lectura tolerante de columnas Reserva / Posición / Estado ============ */
-const BUILD='2026-12-29 11:10';
+const BUILD='2026-12-30 12:40';
 function colRes(r){for(const k in r){if(k.includes('reserva')&&!/fecha|estado|tipo|clase/.test(k)&&String(r[k]).trim()!=='')return String(cell(r[k])).trim()}return ''}
 function colPosRes(r){for(const k of ['posicion','posicionreserva','posreserva','posres','itemreserva','posicionres'])if(r[k]!==undefined&&String(r[k]).trim()!=='')return String(cell(r[k])).trim();
   for(const k in r){if((k.startsWith('posicion')||(k.includes('pos')&&k.includes('res')))&&String(r[k]).trim()!=='')return String(cell(r[k])).trim()}return ''}
@@ -1814,7 +1845,7 @@ function _obsPartes(o){const t=String(o||'').replace(/\s+/g,' ').trim();const m=
 function unirObs(L){const ord=[],cnt={};L.forEach(o=>{const [b,n]=_obsPartes(o);if(!b)return;const k=b.toLowerCase().replace(/\s*([x×*])\s*/g,'x').replace(/ /g,'');if(!(k in cnt)){ord.push([k,b]);cnt[k]=0}cnt[k]+=n});
   if(!ord.length)return '';const largo=ord.map(([k,b])=>cnt[k]===1?b:`${b} (${cnt[k]} pzas)`).join(' + ');if(largo.length<=MAX_TXT_SAP)return largo;
   const corto=ord.map(([k,b])=>b.replace(/\s*([x×*])\s*/g,'x')+(cnt[k]>1?`(${cnt[k]})`:'')).join('+');return corto.length<=MAX_TXT_SAP?corto:null}
-function consolidarFilas(F){const out=[],byK={};F.forEach(f=>{const c=String(f.codigo||'').trim();if(!c||f.reserva||f.estado){out.push({...f,ids:[f.id]});return}const k=c+'|'+norm(f.um);
+function consolidarFilas(F){const out=[],byK={};F.forEach(f=>{const c=String(f.codigo||'').trim();if(!c||f.reserva||f.estado){out.push({...f,ids:[f.id]});return}const k=c.toUpperCase()+'|'+norm(f.um)+'|'+String(f.lote||'').toUpperCase();
     if(byK[k]){const g=byK[k];g._o.push(f.obs||'');g._c.push(f.cantidad);g.ids.push(f.id)}else{const g={...f,ids:[f.id],_o:[f.obs||''],_c:[f.cantidad]};byK[k]=g;out.push(g)}});
   const R=[];out.forEach(g=>{if(!g._o||g._o.length===1){delete g._o;delete g._c;R.push(g);return}const t=unirObs(g._o);const tot=g._c.reduce((a,c)=>a+num(c),0);
     if(t===null||!(tot>0)){g._o.forEach((o,i)=>R.push({...g,_o:undefined,_c:undefined,obs:o,cantidad:g._c[i],id:g.ids[i],ids:[g.ids[i]]}));return}
@@ -1823,11 +1854,11 @@ function buildXL(s,solo){const G=Array.isArray(s)?s:[s];s=G[0];const h=s.header,
   const C={c1:[],c2:[],c3:[]};G.forEach(x=>{const c=correosSol(x);C.c1.push(...c.c1);C.c2.push(...c.c2);C.c3.push(...c.c3)});C.c1=uniq(C.c1);C.c3=uniq(C.c3);C.c2=uniq(C.c2).filter(m=>!C.c3.includes(m));
   const e={nombre:e0.nombre,correo1:C.c1.join(';'),correo2:C.c2.join(';'),correo3:C.c3.join(';')};const rows=[XL_HEAD];
   const cons=uniq(G.map(x=>String((x.header||{}).consideraciones||'').trim()).filter(Boolean)).join(' / ');const por=uniq(G.map(x=>String(x.createdBy||'').toUpperCase()).filter(Boolean)).join(', ');const prio=G.some(x=>x.prioridad)?'ALTA':'';
-  let F=[];G.forEach(x=>((G.length===1&&solo)||x.items||[]).forEach(it=>F.push({codigo:String(it.codigo||'').trim(),desc:it.desc,um:it.um,cantidad:fmt(it.cantidad),obs:it.obs||null,reserva:it.reserva,posicion:it.posicion,estado:(!String(it.codigo||'').trim()?'Sin código':(EST_SAP.includes(it.estado||'')?null:it.estado)||null),id:x.id||''})));
+  let F=[];G.forEach(x=>((G.length===1&&solo)||x.items||[]).forEach(it=>F.push({codigo:String(it.codigo||'').trim(),desc:it.desc,um:it.um,cantidad:fmt(it.cantidad),obs:it.obs||null,reserva:it.reserva,posicion:it.posicion,estado:(!String(it.codigo||'').trim()?'Sin código':(EST_SAP.includes(it.estado||'')?null:it.estado)||null),id:x.id||'',lote:String(it.lote||'').trim()})));
   F=solo?F.map(f=>({...f,ids:[f.id]})):consolidarFilas(F);
-  F.forEach(f=>rows.push([asNum(f.codigo),f.desc,f.um,f.cantidad,f.obs,asNum(f.reserva),asNum(f.posicion),f.estado,h.proyecto,h.sistema,asNum(h.grafo),asNum(h.pos),e.nombre||h.empresaTxt||'',e.correo1||'',e.correo2||'',e.correo3||'',cons,new Date(s.fechaSolicitud),G.map(y=>y.fechaCarga).find(Boolean)||dmy(new Date()),h.nombreActividad||'',ultimaPos(h),por,prio,f.ids.join(';')]));
+  F.forEach(f=>rows.push([asNum(f.codigo),f.desc,f.um,f.cantidad,f.obs,asNum(f.reserva),asNum(f.posicion),f.estado,h.proyecto,h.sistema,asNum(h.grafo),asNum(h.pos),e.nombre||h.empresaTxt||'',e.correo1||'',e.correo2||'',e.correo3||'',cons,new Date(s.fechaSolicitud),G.map(y=>y.fechaCarga).find(Boolean)||dmy(new Date()),h.nombreActividad||'',ultimaPos(h),por,prio,f.ids.join(';'),f.lote||null]));
   const ws=XLSX.utils.aoa_to_sheet(rows,{cellDates:true});for(let r=2;r<=rows.length;r++){const c=ws['R'+r];if(c)c.z='yyyy-mm-dd hh:mm:ss'}
-  ws['!cols']=XL_HEAD.map((x,i)=>({wch:[10,36,8,9,14,11,8,8,16,14,10,5,12,26,28,28,40,19,11,34,9,14,10,22][i]}));
+  ws['!cols']=XL_HEAD.map((x,i)=>({wch:[10,36,8,9,14,11,8,8,16,14,10,5,12,26,28,28,40,19,11,34,9,14,10,22,14][i]}));
   const wb=XLSX.utils.book_new();XLSX.utils.book_append_sheet(wb,ws,'Pedido');return XLSX.write(wb,{type:'array',bookType:'xlsx'})}
 async function saveFile(name,data){if(S.dl){try{await S.dl.save({filename:name,data});return true}catch(e){if(e&&e.code==='declined')toast('Descarga cancelada');else toast('No se pudo descargar: '+(e.message||e.code),'bad');return false}}
   if(S.demo||S.fb){const b=new Blob([data]);const a=document.createElement('a');a.href=URL.createObjectURL(b);a.download=name;document.body.appendChild(a);a.click();a.remove();return true}
@@ -1925,13 +1956,23 @@ const ACT={
       for(const x of G.filter(x=>x.id!==d.id)){const y=clone(x);y.grupoCarga=info;if(!y.fechaCarga)y.fechaCarga=d.fechaCarga;if(y.estado==='Validada')y.estado='Exportada';hist(y,`Generó Excel para carga agrupada ${info.id} (${G.length} solicitudes)`);try{const b=clone(y);delete b.id;await setDoc('solicitudes/'+y.id,b)}catch(e){toast('No se pudo actualizar una de las solicitudes agrupadas: '+e.message,'bad')}}
       d.grupoCarga=info}
     if(d.estado==='Validada'){d.estado='Exportada';await saveDraft(G.length>1?`Generó Excel para carga agrupada (${G.length} solicitudes)`:'Generó Excel para carga')}else{await saveDraft('Volvió a generar el Excel')}},
-  bsuModal(el){const i=+el.dataset.i,sid=el.dataset.sid||'';const it=bsuItem({sid,i});if(!it)return;S.modal={t:'bsu',i,sid,v:{codigo:it.codigo||'',desc:it.desc||'',cantidad:it.cantidad||'',reserva:it.reserva||'',posicion:'',nota:'',avisar:true}};render()},
-  async bsuOK(){const M=S.modal,v=M.v,it=bsuItem(M);if(!it)return;const pos=String(v.posicion||'').trim(),res=String(v.reserva||'').trim(),cod=String(v.codigo||'').trim();
+  bsuModal(el){const i=+el.dataset.i,sid=el.dataset.sid||(S.draft&&S.draft.id)||'';const it=bsuItem({sid,i});if(!it)return;
+    if(it.bsuPend){toast('Este material ya tiene una solicitud BSU en carga ('+it.bsuPend.codigo+', lote '+it.bsuPend.lote+').','bad');return}
+    S.modal={t:'bsu',i,sid,v:{modo:'bot',codigo:'',lote:'',desc:it.desc||'',cantidad:it.cantidad||'',reserva:it.reserva||'',posicion:'',nota:'',avisar:true}};render()},
+  bsuModo(el){S.modal.v.modo=el.dataset.v;render()},
+  async bsuOK(){const M=S.modal,v=M.v,it=bsuItem(M);if(!it)return;const pos=String(v.posicion||'').trim(),res=String(v.reserva||'').trim(),cod=String(v.codigo||'').trim().toUpperCase(),lote=String(v.lote||'').trim().toUpperCase();
+    if(v.modo!=='manual'){if(!cod){toast('Ingrese el código BSU (ej. BSU-002026).','bad');return}if(!lote){toast('Ingrese el lote (ej. UI26001401).','bad');return}
+      if(!/^BSU-?\d+/i.test(cod)&&!confirm('El código "'+cod+'" no tiene la forma BSU-002026. ¿Continuar igual?'))return;
+      if(!(num(v.cantidad)>0)){toast('Cantidad no válida.','bad');return}
+      if(!M.sid){toast('Guarde la solicitud antes de generar el BSU.','bad');return}
+      if(S.dirty&&S.draft&&S.draft.id===M.sid)await saveDraft(null,true).catch(()=>{});
+      S.modal=null;render();try{const id=await crearBSU(M.sid,M.i,{...v,codigo:cod,lote});toast('Solicitud BSU generada y validada: el bot la cargará con su lote.');
+        if(S.draft&&S.draft.id===M.sid){const s1=solById(M.sid);if(s1){S.draft=clone(s1);S.dirty=false}}}catch(e){toast('No se pudo generar la solicitud BSU: '+(e.message||e),'bad')}render();return}
     if(!pos){toast('Ingrese la nueva posición del BSU.','bad');return}if(!res){toast('Ingrese la reserva.','bad');return}
     if(pos===String(it.posicion||'')&&res===String(it.reserva||'')&&cod===String(it.codigo||'')){toast('La reserva / posición es la misma de antes: ingrese la nueva posición.','bad');return}
     const aplicar=x=>{const ant={codigo:x.codigo||'',desc:x.desc||'',cantidad:x.cantidad||'',reserva:x.reserva||'',posicion:x.posicion||''};
       x.bsu={en:nowISO(),por:S.cuenta,nota:String(v.nota||'').trim(),anterior:ant};
-      x.codigo=cod||x.codigo;x.desc=String(v.desc||'').trim()||x.desc;if(String(v.cantidad||'').trim())x.cantidad=String(v.cantidad).trim();
+      if(lote)x.bsu.lote=lote,x.lote=lote;x.codigo=cod||x.codigo;x.desc=String(v.desc||'').trim()||x.desc;if(String(v.cantidad||'').trim())x.cantidad=String(v.cantidad).trim();
       x.reserva=res;x.posicion=pos;x.estado='Reservado';
       return `♻ Cambió a BSU: ${ant.codigo} (reserva ${ant.reserva}/${ant.posicion}, eliminada) → ${x.codigo} reserva ${res}/${pos}${x.bsu.nota?' · '+x.bsu.nota:''}`};
     const avisar=v.avisar;S.modal=null;let sol,itF;
@@ -2346,7 +2387,7 @@ function ensureSolSub(){if(!S.loaded.rolesCfg||!S.loaded.cuentas)return;const c=
 
 /* --- Funciones que eligen entre Firebase y el modo de demostración --- */
 function subscribe(){return S.fb?subscribeFB():subscribeDemo()}
-function afterData(){if(!S.fb)return afterDataDemo();setTimeout(syncRecargas,800);(S.solicitudes||[]).forEach(s=>{if(s.estado==='Atendida')s.estado='Reservada'});
+function afterData(){if(!S.fb)return afterDataDemo();setTimeout(syncRecargas,800);setTimeout(syncBSU,900);(S.solicitudes||[]).forEach(s=>{if(s.estado==='Atendida')s.estado='Reservada'});
   if(S.cuenta&&S.loaded.cuentas){const c=S.cuentas.find(x=>x.id===S.cuenta);if(!c||c.activo===false){toast('Su usuario fue desactivado o eliminado.');FB.auth.signOut();return}S.owner=c.rol==='admin';S.me=c}
   const c=miCuenta();S.realRole=c?c.rol:null;if(!S.viewAs)S.role=S.realRole;ensureSolSub();
   if(S.draft&&!S.dirty&&!S.isNew){const s=S.solicitudes.find(x=>x.id===S.sel);if(s)S.draft=clone(s)}
