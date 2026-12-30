@@ -490,8 +490,8 @@ DEF_DISENO = ['aidrogo@tasa.com.pe', 'onavarro@tasa.com.pe', 'hcuellar@tasa.com.
 CARGO_ALERTA = 'Encargado de diseño'
 XL_HEAD = ['Código', 'Texto breve de material', 'Un. medida de entrada', 'Cantidad', 'Observaciones', 'Reserva', 'Posición', 'Estado',
            'Proyecto', 'Sistema', 'Grafo', 'Pos.', 'Empresa', 'Correo 1', 'Correo 2', 'Correo 3', 'Consideraciones', 'Fecha solicitud',
-           'Fecha de carga', 'Nombre de actividad', 'Última Pos.', 'Solicitado por', 'Prioridad', 'ID solicitud', 'Lote']
-XL_WCH = [10, 36, 8, 9, 14, 11, 8, 8, 16, 14, 10, 5, 12, 26, 28, 28, 40, 19, 11, 34, 9, 14, 10, 22, 14]
+           'Fecha de carga', 'Nombre de actividad', 'Última Pos.', 'Solicitado por', 'Prioridad', 'ID solicitud', 'Lote', 'Acción']
+XL_WCH = [10, 36, 8, 9, 14, 11, 8, 8, 16, 14, 10, 5, 12, 26, 28, 28, 40, 19, 11, 34, 9, 14, 10, 22, 14, 10]
 
 def tiene_res(it): return bool(it.get('reserva')) or bool(re.match(r'^reserv', str(it.get('estado') or ''), re.I))
 def is_bloq(it): return it.get('estado') in ('Bloqueado', 'Desbloqueo solicitado', 'Desbloqueado') and not it.get('reserva')
@@ -652,6 +652,18 @@ def construir_excel(sols, D, tz, destino, consolidar=True):
     fcar = next((s.get('fechaCarga') for s in sols if s.get('fechaCarga')), None) or dmy(datetime.now(tz))
     filas = []
     for s in sols:
+        # BSU parcial: primero, ajustar la cantidad de la posición original (fila 'AJUSTAR' para el Reservatron)
+        for itb in s.get('items') or []:
+            bd = itb.get('bsuDe') or {}
+            if not bd.get('sol'): continue
+            s0 = next((x for x in D.sol if x.get('id') == bd['sol']), None)
+            try: it0 = (s0.get('items') or [])[int(bd.get('i', -1))] if s0 else None
+            except (ValueError, IndexError, TypeError): it0 = None
+            aj = (it0 or {}).get('ajusteCant') or {}
+            if it0 and aj and not aj.get('hecho') and it0.get('reserva') and it0.get('posicion'):
+                filas.append({'codigo': str(it0.get('codigo') or '').strip(), 'desc': it0.get('desc'), 'um': it0.get('um'), 'cantidad': fmt(aj.get('a')),
+                              'obs': None, 'reserva': it0.get('reserva'), 'posicion': it0.get('posicion'), 'estado': None, 'id': s0['id'],
+                              'lote': '', 'accion': 'AJUSTAR'})
         for it in s.get('items') or []:
             est = it.get('estado') or ''
             filas.append({'codigo': str(it.get('codigo') or '').strip(), 'desc': it.get('desc'), 'um': it.get('um'), 'cantidad': fmt(it.get('cantidad')),
@@ -667,7 +679,7 @@ def construir_excel(sols, D, tz, destino, consolidar=True):
                    h0.get('proyecto'), h0.get('sistema'), as_num(h0.get('grafo')), as_num(h0.get('pos')),
                    e.get('nombre') or h0.get('empresaTxt') or '', ';'.join(C1), ';'.join(C2), ';'.join(C3),
                    cons, fsol, fcar, h0.get('nombreActividad') or '',
-                   D.ultima_pos(h0), pedidos, prio, ';'.join(f['ids']), f.get('lote') or None])
+                   D.ultima_pos(h0), pedidos, prio, ';'.join(f['ids']), f.get('lote') or None, f.get('accion') or None])
     for r in range(2, ws.max_row + 1):
         ws.cell(r, 18).number_format = 'yyyy-mm-dd hh:mm:ss'
     for i, w in enumerate(XL_WCH, 1):
@@ -803,10 +815,21 @@ def aplicar_reservas(s, rows):
     """Port de resXL(): devuelve (nR, nB, nSinNum, noEnc, cambió)."""
     items = s.get('items') or []; antes = json.dumps(items, sort_keys=True); est0 = s.get('estado')
     nR = nB = nSin = 0; used = set(); noenc = []; ahora = now_iso()
+    sc = lambda v: codigo(v).lstrip('0')
     for r in rows:
         c = codigo(r.get('codigo'))
         if not c: continue
         res, p, est = col_res(r), col_pos_res(r), col_est(r)
+        if str(r.get('accion') or '').strip().upper().startswith('AJUST'):
+            # fila de ajuste de cantidad de una posición existente (BSU parcial)
+            it = next((x for x in items if x.get('ajusteCant') and sc(x.get('reserva')) == sc(res) and sc(x.get('posicion')) == sc(p)), None)
+            if it is not None:
+                aj = it['ajusteCant']
+                if est.lower() == 'ajustado':
+                    if not aj.get('hecho'): aj.update({'hecho': True, 'hechoEn': ahora, 'hechoPor': 'bot'}); aj.pop('error', None)
+                elif est and aj.get('error') != est and not aj.get('hecho'):
+                    aj['error'] = est
+            continue
         bq = bool(re.search('bloq', est, re.I))
         i = next((ix for ix, it in enumerate(items) if ix not in used and str(it.get('codigo') or '').strip().upper() == c.upper() and (not it.get('reserva') if bq else True)), -1)
         if i < 0: noenc.append(c); continue
